@@ -1,0 +1,9 @@
+[package]
+name = "docconv-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "docconv 命令行（开发验证用）"
+
+[dependencies]
+docconv-core = { path = "../docconv-core" }

@@ -1,0 +1,10 @@
+# 构建产物
+/target/
+**/target/
+# 本地生成的转换结果与预览
+/output/
+# Dribbble 设计参考图（第三方素材，不入库）
+/ui-design-references/
+# 系统与编辑器文件
+.DS_Store
+*.log

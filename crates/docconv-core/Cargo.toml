@@ -1,0 +1,22 @@
+[package]
+name = "docconv-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "离线 Office/PDF 转换引擎（纯 Rust）"
+
+[dependencies]
+typst = "0.15.1"
+typst-pdf = "0.15.1"
+typst-layout = "0.15.1"
+typst-kit = { version = "0.15.1", features = ["scan-fonts", "embedded-fonts"] }
+quick-xml = "0.42"
+zip = "9"
+lopdf = "0.48"
+docx-rs = "0.4"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+hayro = { version = "0.7.1", features = ["embed-fonts", "embed-cmaps"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

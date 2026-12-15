@@ -55,7 +55,7 @@ cargo build --release
 
 ## 桌面端（Tauri）
 
-`feature/tauri-desktop` 分支提供 Tauri 2 桌面壳：`src-tauri/` 在启动时于后台绑定本机端口（默认 `17878`，被占用时退回系统分配的空闲端口），复用 `docconv-cli` 的内嵌 HTTP 服务，再用原生窗口加载该地址。Web 界面、PDF.js 预览、转换逻辑与浏览器版完全一致，不需要独立的前端构建步骤，也不会与已运行的 `docconv-cli serve`（默认 `7878`）抢占端口。固定端口同时保证 WebView 的转换历史（IndexedDB）跨次启动保留。
+项目包含 Tauri 2 桌面端：`src-tauri/` 在启动时于后台绑定本机端口（默认 `17878`，被占用时退回系统分配的空闲端口），复用 `docconv-cli` 的内嵌 HTTP 服务，再用原生窗口加载该地址。Web 界面、PDF.js 预览、转换逻辑与浏览器版完全一致，不需要独立的前端构建步骤，也不会与已运行的 `docconv-cli serve`（默认 `7878`）抢占端口。固定端口同时保证 WebView 的转换历史（IndexedDB）跨次启动保留。
 
 前置条件：Rust 稳定工具链、Node.js 20+（仅用于调用 `@tauri-apps/cli`）。macOS 还需要 Xcode Command Line Tools，扫描件 OCR 使用系统自带的 Swift / Vision。
 
@@ -124,3 +124,7 @@ PDF 转图片有独立单元测试（DPI/格式参数校验）与 fixture 端到
 ```bash
 cargo run -p docconv-core --example dbg_runs -- input.pdf
 ```
+
+## 开源协议
+
+本项目采用 [MIT](LICENSE) 许可证。第三方依赖与内嵌的 PDF.js 等组件保留各自原有的许可证。

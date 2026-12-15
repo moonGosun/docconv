@@ -423,6 +423,60 @@ function showError(message) {
   el.textContent = message;
 }
 
+let toastTimer = null;
+function showToast(message, kind = "ok") {
+  let el = $("app-toast");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "app-toast";
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
+    document.body.appendChild(el);
+  }
+  el.textContent = message;
+  el.className = `toast show${kind === "error" ? " error" : ""}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.className = "toast";
+  }, kind === "error" ? 6000 : 4000);
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error("读取文件失败"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+let desktopSaving = false;
+async function saveEntryOnDesktop(entry) {
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (!invoke || !entry) return false;
+  if (desktopSaving) return true;
+  desktopSaving = true;
+  showToast("正在准备文件，请稍候…");
+  try {
+    const data = await blobToBase64(entry.blob);
+    const savedPath = await invoke("save_result", { fileName: entry.name, data });
+    if (savedPath) {
+      showToast(`已保存：${savedPath}`);
+    } else {
+      showToast("已取消保存");
+    }
+  } catch (err) {
+    showToast(`保存失败：${err?.message || err}`, "error");
+  } finally {
+    desktopSaving = false;
+  }
+  return true;
+}
+
 function setConvertLoading(loading) {
   const btn = $("convert-btn");
   if (loading) {
@@ -1279,6 +1333,16 @@ $("back-to-upload").addEventListener("click", () => {
 });
 $("result-back").addEventListener("click", () => {
   window.scrollTo({ top: 0, behavior: "smooth" });
+});
+
+document.addEventListener("click", async (event) => {
+  if (!document.body.classList.contains("is-desktop")) return;
+  const link = event.target instanceof Element ? event.target.closest("a[download]") : null;
+  if (!link || link.classList.contains("disabled-link")) return;
+  const entry = state.entries.find((item) => item.id === state.activeEntryId);
+  if (!entry) return;
+  event.preventDefault();
+  await saveEntryOnDesktop(entry);
 });
 
 /* ---------------- init ---------------- */

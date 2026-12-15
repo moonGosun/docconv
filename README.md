@@ -57,6 +57,8 @@ cargo build --release
 
 项目包含 Tauri 2 桌面端：`src-tauri/` 在启动时于后台绑定本机端口（默认 `17878`，被占用时退回系统分配的空闲端口），复用 `docconv-cli` 的内嵌 HTTP 服务，再用原生窗口加载该地址。Web 界面、PDF.js 预览、转换逻辑与浏览器版完全一致，不需要独立的前端构建步骤，也不会与已运行的 `docconv-cli serve`（默认 `7878`）抢占端口。固定端口同时保证 WebView 的转换历史（IndexedDB）跨次启动保留。
 
+桌面端点击「下载文件」时不再依赖 WebView 对 blob 链接的下载支持，而是通过 Tauri 命令调起系统原生保存对话框（默认定位到「下载」目录并预填文件名），由 Rust 直接写入磁盘；保存成功或失败会在右下角提示。浏览器版仍使用标准浏览器下载。
+
 前置条件：Rust 稳定工具链、Node.js 20+（仅用于调用 `@tauri-apps/cli`）。macOS 还需要 Xcode Command Line Tools，扫描件 OCR 使用系统自带的 Swift / Vision。
 
 ```bash

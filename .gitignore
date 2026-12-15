@@ -8,3 +8,8 @@
 # 系统与编辑器文件
 .DS_Store
 *.log
+# Tauri CLI 依赖
+node_modules/
+
+# Tauri 生成的 schema
+gen/

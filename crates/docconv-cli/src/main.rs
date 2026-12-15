@@ -1,12 +1,10 @@
-mod server;
-
 use std::path::Path;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some("serve") => server::serve(&args[1..]),
+        Some("serve") => docconv_cli::server::serve(&args[1..]),
         Some("typ") => typ(&args[1..]),
         Some("docx2pdf") => docx2pdf(&args[1..]),
         Some("docx2typ") => docx2typ(&args[1..]),

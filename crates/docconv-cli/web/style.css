@@ -553,6 +553,7 @@ button.ghost:disabled { opacity: 0.45; cursor: not-allowed; }
   color: #9ca2b7; font-size: 11px;
 }
 .page-foot code { padding: 1px 6px; border-radius: 5px; background: #e6e8f2; color: #656b83; font-size: 10.5px; }
+.is-desktop .footer-command { display: none; }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1180px) {

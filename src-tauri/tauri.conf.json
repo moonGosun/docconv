@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "docconv",
+  "version": "0.1.0",
+  "identifier": "com.docconv.desktop",
+  "build": {
+    "frontendDist": "../crates/docconv-cli/web"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Productivity",
+    "shortDescription": "本地文档格式转换工具",
+    "longDescription": "本地完成 Office 与 PDF/Typst 格式互转、PDF 转高清图片、抽页与合并，文件不上传网络。",
+    "copyright": "© 2026 docconv"
+  }
+}

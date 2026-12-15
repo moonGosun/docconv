@@ -42,8 +42,7 @@ pub fn serve(args: &[String]) -> docconv_core::Result<()> {
         }
     }
 
-    let listener = TcpListener::bind(("127.0.0.1", port))?;
-    let actual_port = listener.local_addr()?.port();
+    let (listener, actual_port) = bind(port)?;
     let url = format!("http://127.0.0.1:{actual_port}");
     println!("格式转换工具 Web 界面已启动：{url}");
     println!("按 Ctrl+C 停止服务。");
@@ -51,6 +50,26 @@ pub fn serve(args: &[String]) -> docconv_core::Result<()> {
         open_url(&url);
     }
 
+    serve_listener(listener);
+    Ok(())
+}
+
+/// 在 `127.0.0.1` 上绑定端口（`0` 表示由系统分配空闲端口）。
+pub fn bind(port: u16) -> std::io::Result<(TcpListener, u16)> {
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let actual_port = listener.local_addr()?.port();
+    Ok((listener, actual_port))
+}
+
+/// 在后台线程里运行 HTTP 服务，供 Tauri 桌面端调用。
+pub fn start_background(port: u16) -> std::io::Result<u16> {
+    let (listener, actual_port) = bind(port)?;
+    std::thread::spawn(move || serve_listener(listener));
+    Ok(actual_port)
+}
+
+/// 接受连接直到进程退出。
+pub fn serve_listener(listener: TcpListener) {
     for incoming in listener.incoming() {
         match incoming {
             Ok(stream) => {
@@ -63,7 +82,6 @@ pub fn serve(args: &[String]) -> docconv_core::Result<()> {
             Err(err) => eprintln!("连接失败：{err}"),
         }
     }
-    Ok(())
 }
 
 fn open_url(url: &str) {

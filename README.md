@@ -53,6 +53,25 @@ cargo build --release
 
 服务只监听 `127.0.0.1`，转换全部在本机完成。PDF.js 位于 `crates/docconv-cli/web/vendor/`，遵循 Apache-2.0 许可证（见同目录 `LICENSE`）。
 
+## 桌面端（Tauri）
+
+`feature/tauri-desktop` 分支提供 Tauri 2 桌面壳：`src-tauri/` 在启动时于后台绑定本机端口（默认 `17878`，被占用时退回系统分配的空闲端口），复用 `docconv-cli` 的内嵌 HTTP 服务，再用原生窗口加载该地址。Web 界面、PDF.js 预览、转换逻辑与浏览器版完全一致，不需要独立的前端构建步骤，也不会与已运行的 `docconv-cli serve`（默认 `7878`）抢占端口。固定端口同时保证 WebView 的转换历史（IndexedDB）跨次启动保留。
+
+前置条件：Rust 稳定工具链、Node.js 20+（仅用于调用 `@tauri-apps/cli`）。macOS 还需要 Xcode Command Line Tools，扫描件 OCR 使用系统自带的 Swift / Vision。
+
+```bash
+npm install
+npm run desktop:dev      # 开发：编译并打开桌面窗口
+npm run desktop:build    # 打包当前平台的安装包
+```
+
+打包产物位于 `target/release/bundle/`：
+
+- macOS：`macos/docconv.app`、`dmg/docconv_*.dmg`
+- Windows：`msi/docconv_*.msi`、`nsis/docconv_*_x64-setup.exe`
+
+跨平台说明：本机 macOS 无法直接生成 Windows 安装包。把分支推送到 GitHub 后，手动运行（或推送 `v*` 标签触发）`.github/workflows/build-desktop.yml`，即可同时得到 macOS 与 Windows 构建产物。Windows 上缺少 Swift / Vision，扫描件 PDF 转 Word 会退化为嵌入页面图片；文字型 PDF 转 Word、Office 转 PDF/Typst、PDF 转图片、抽页、合并均不受影响。
+
 ## 作为库使用
 
 ```rust

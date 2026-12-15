@@ -1282,6 +1282,9 @@ $("result-back").addEventListener("click", () => {
 });
 
 /* ---------------- init ---------------- */
+if (new URLSearchParams(location.search).has("desktop")) {
+  document.body.classList.add("is-desktop");
+}
 setMode("office2pdf");
 renderHistory();
 loadHistory();

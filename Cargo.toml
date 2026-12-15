@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/docconv-core", "crates/docconv-cli"]
+members = ["crates/docconv-core", "crates/docconv-cli", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

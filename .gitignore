@@ -13,3 +13,4 @@ node_modules/
 
 # Tauri 生成的 schema
 gen/
+.tools/

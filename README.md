@@ -52,11 +52,11 @@ cargo build --release
   - PDF 转图片可选页码、清晰度（150 / 300 / 600 DPI）与 PNG / JPG 格式；多页结果自动打包为 ZIP，在结果卡中直接下载；批量时所有 PDF 共用同一组选项
   - Word / Excel / PowerPoint 等不支持浏览器内预览的格式不展示预览，转换为「文件已生成」下载卡片（仍可从在历史记录中重新打开）
 
-服务只监听 `127.0.0.1`，转换全部在本机完成。PDF.js 位于 `crates/docconv-cli/web/vendor/`，遵循 Apache-2.0 许可证（见同目录 `LICENSE`）。
+服务只监听 `127.0.0.1`，转换全部在本地完成。PDF.js 位于 `crates/docconv-cli/web/vendor/`，遵循 Apache-2.0 许可证（见同目录 `LICENSE`）。
 
 ## 桌面端（Tauri）
 
-项目包含 Tauri 2 桌面端：`src-tauri/` 在启动时于后台绑定本机端口（默认 `17878`，被占用时退回系统分配的空闲端口），复用 `docconv-cli` 的内嵌 HTTP 服务，再用原生窗口加载该地址。Web 界面、PDF.js 预览、转换逻辑与浏览器版完全一致，不需要独立的前端构建步骤，也不会与已运行的 `docconv-cli serve`（默认 `7878`）抢占端口。固定端口同时保证 WebView 的转换历史（IndexedDB）跨次启动保留。
+项目包含 Tauri 2 桌面端：`src-tauri/` 在启动时于后台绑定本地端口（默认 `17878`，被占用时退回系统分配的空闲端口），复用 `docconv-cli` 的内嵌 HTTP 服务，再用原生窗口加载该地址。Web 界面、PDF.js 预览、转换逻辑与浏览器版完全一致，不需要独立的前端构建步骤，也不会与已运行的 `docconv-cli serve`（默认 `7878`）抢占端口。固定端口同时保证 WebView 的转换历史（IndexedDB）跨次启动保留。
 
 桌面端点击「下载文件」时不再依赖 WebView 对 blob 链接的下载支持，而是通过 Tauri 命令调起系统原生保存对话框（默认定位到「下载」目录并预填文件名），由 Rust 直接写入磁盘；保存成功或失败会在右下角提示。浏览器版仍使用标准浏览器下载。
 

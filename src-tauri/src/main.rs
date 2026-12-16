@@ -74,6 +74,9 @@ fn main() {
                 .inner_size(1440.0, 960.0)
                 .min_inner_size(1024.0, 700.0)
                 .resizable(true)
+                // WebView2 默认的拖放处理器会截获文件拖放，导致前端的 HTML5
+                // dragover/drop 事件收不到文件。前端已自行处理拖放，因此关闭它。
+                .disable_drag_drop_handler()
                 .build()?;
             Ok(())
         })

@@ -53,6 +53,57 @@ type Matrix = [f32; 6];
 
 const IDENTITY: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
+#[derive(Clone, Copy, Debug)]
+struct ClipBox {
+    left: f32,
+    bottom: f32,
+    right: f32,
+    top: f32,
+}
+
+impl ClipBox {
+    /// Form XObject 的 `/BBox` 在表单自己的坐标系里；按当前 CTM 映射到页面坐标。
+    fn from_bbox(bbox: [f32; 4], ctm: Matrix) -> Self {
+        let mut left = f32::INFINITY;
+        let mut bottom = f32::INFINITY;
+        let mut right = f32::NEG_INFINITY;
+        let mut top = f32::NEG_INFINITY;
+        for (x, y) in [
+            (bbox[0], bbox[1]),
+            (bbox[2], bbox[1]),
+            (bbox[0], bbox[3]),
+            (bbox[2], bbox[3]),
+        ] {
+            let px = ctm[0] * x + ctm[2] * y + ctm[4];
+            let py = ctm[1] * x + ctm[3] * y + ctm[5];
+            left = left.min(px);
+            right = right.max(px);
+            bottom = bottom.min(py);
+            top = top.max(py);
+        }
+        Self {
+            left,
+            bottom,
+            right,
+            top,
+        }
+    }
+
+    fn intersect(self, other: Self) -> Option<Self> {
+        let out = Self {
+            left: self.left.max(other.left),
+            bottom: self.bottom.max(other.bottom),
+            right: self.right.min(other.right),
+            top: self.top.min(other.top),
+        };
+        (out.left <= out.right && out.bottom <= out.top).then_some(out)
+    }
+
+    fn contains_text(self, left: f32, right: f32, bottom: f32, top: f32) -> bool {
+        right >= self.left && left <= self.right && top >= self.bottom && bottom <= self.top
+    }
+}
+
 /// 先应用 `n`、再应用 `m`。
 fn then(m: Matrix, n: Matrix) -> Matrix {
     [
@@ -79,6 +130,18 @@ fn matrix(operands: &[Object]) -> Option<Matrix> {
     }
     let mut out = [0.0; 6];
     for (slot, operand) in out.iter_mut().zip(operands) {
+        *slot = operand.as_float().ok()?;
+    }
+    Some(out)
+}
+
+fn bbox_array(object: Option<&Object>) -> Option<[f32; 4]> {
+    let array = object?.as_array().ok()?;
+    if array.len() < 4 {
+        return None;
+    }
+    let mut out = [0.0; 4];
+    for (slot, operand) in out.iter_mut().zip(array) {
         *slot = operand.as_float().ok()?;
     }
     Some(out)
@@ -362,6 +425,7 @@ impl<'a> ResourceScope<'a> {
 #[derive(Clone)]
 struct SavedState {
     ctm: Matrix,
+    clip: Option<ClipBox>,
     tm: Matrix,
     tlm: Matrix,
     font: Option<Vec<u8>>,
@@ -379,6 +443,7 @@ struct Extractor<'a> {
     scopes: Vec<ResourceScope<'a>>,
     xobject_stack: Vec<ObjectId>,
     ctm: Matrix,
+    clip: Option<ClipBox>,
     stack: Vec<SavedState>,
     tm: Matrix,
     tlm: Matrix,
@@ -497,6 +562,7 @@ impl<'a> Extractor<'a> {
     fn saved(&self) -> SavedState {
         SavedState {
             ctm: self.ctm,
+            clip: self.clip,
             tm: self.tm,
             tlm: self.tlm,
             font: self.font.clone(),
@@ -512,6 +578,7 @@ impl<'a> Extractor<'a> {
 
     fn restore(&mut self, state: SavedState) {
         self.ctm = state.ctm;
+        self.clip = state.clip;
         self.tm = state.tm;
         self.tlm = state.tlm;
         self.font = state.font;
@@ -581,6 +648,26 @@ impl<'a> Extractor<'a> {
         if let Some(m) = form_matrix {
             self.ctm = then(m, self.ctm);
         }
+        // 表单内容会被裁剪到自己的 /BBox（PDF 规范）。嵌套表单取裁剪框交集。
+        // 有些 PDF 把一个完整旧版面藏在小 BBox 的表单里，文本提取若不尊重这个
+        // 裁剪框，就会把这些不可见文字混入正文。
+        if let Some(bbox) = bbox_array(stream.dict.get(b"BBox").ok()) {
+            let clip = ClipBox::from_bbox(bbox, self.ctm);
+            self.clip = Some(match self.clip {
+                Some(current) => match current.intersect(clip) {
+                    Some(clipped) => clipped,
+                    None => {
+                        self.restore(saved);
+                        self.xobject_stack.pop();
+                        if pushed_scope {
+                            self.scopes.pop();
+                        }
+                        return;
+                    }
+                },
+                None => clip,
+            });
+        }
         for operation in &content.operations {
             self.apply(operation);
         }
@@ -640,7 +727,12 @@ impl<'a> Extractor<'a> {
         self.shift(advance);
         let (end_x, _) = self.origin();
 
-        if !text.trim().is_empty() {
+        let left = x.min(end_x);
+        let right = x.max(end_x);
+        let visible = self
+            .clip
+            .is_none_or(|clip| clip.contains_text(left, right, y - 0.25 * size, y + 1.05 * size));
+        if visible && !text.trim().is_empty() {
             self.runs.push(TextRun {
                 x,
                 y,
@@ -740,6 +832,7 @@ fn extract_page(doc: &Document, page_id: ObjectId) -> Result<PageText> {
         scopes: vec![scope],
         xobject_stack: Vec::new(),
         ctm: IDENTITY,
+        clip: None,
         stack: Vec::new(),
         tm: IDENTITY,
         tlm: IDENTITY,
@@ -1068,11 +1161,30 @@ fn run_props(run: &TextRun) -> RunProps {
     RunProps {
         bold: run.bold,
         italic: run.italic,
-        color: run.color.filter(|color| *color != Rgb::default()),
+        // Word 页面是白底，原 PDF 里放在深色背景上的白字/浅色字如果照搬
+        // 颜色，会在白底上直接消失。只保留白底上可读的颜色，其余用默认正文色。
+        color: run
+            .color
+            .filter(|color| *color != Rgb::default() && is_readable_on_white(*color)),
         size_pt: Some(run.size),
         font: run.font.clone(),
         ..RunProps::default()
     }
+}
+
+fn is_readable_on_white(color: Rgb) -> bool {
+    fn linear(channel: u8) -> f32 {
+        let value = channel as f32 / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    let luminance = 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b);
+    // WCAG AA 的正文对比度下限；达不到的浅色字改走 Word 默认文字颜色。
+    1.05 / (luminance + 0.05) >= 4.5
 }
 
 fn push_text(inlines: &mut Vec<Inline>, text: String, props: RunProps) {
@@ -1097,7 +1209,7 @@ fn gap_needs_space(previous: &TextRun, next: &TextRun) -> bool {
     let (Some(a), Some(b)) = (previous.text.chars().last(), next.text.chars().next()) else {
         return false;
     };
-    if a.is_whitespace() || b.is_whitespace() || (is_cjk(a) && is_cjk(b)) {
+    if a.is_whitespace() || b.is_whitespace() {
         return false;
     }
     next.x - previous.end_x > 0.2 * next.size
@@ -1185,7 +1297,32 @@ mod tests {
             "BaseFont" => "Helvetica",
             "Encoding" => "WinAnsiEncoding",
         });
-        let form_stream = b"BT /Fx 12 Tf 10 20 Td (Inside form) Tj ET".to_vec();
+        let inner_stream = concat!(
+            "BT /Fx 12 Tf 10 30 Td (Inside inner) Tj ET\n",
+            "BT /Fx 12 Tf 300 30 Td (Outside outer) Tj ET"
+        )
+        .as_bytes()
+        .to_vec();
+        let inner_id = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 400.into(), 400.into()],
+                "Matrix" => vec![1.into(), 0.into(), 0.into(), 1.into(), 0.into(), 0.into()],
+                "Length" => inner_stream.len() as i64,
+                "Resources" => dictionary! {
+                    "Font" => dictionary! { "Fx" => font_id }
+                },
+            },
+            inner_stream,
+        ));
+        let form_stream = concat!(
+            "BT /Fx 12 Tf 10 20 Td (Inside form) Tj ET\n",
+            "BT /Fx 12 Tf 250 20 Td (Outside form) Tj ET\n",
+            "q 1 0 0 1 0 0 cm /Inner Do Q"
+        )
+        .as_bytes()
+        .to_vec();
         let form_id = doc.add_object(Stream::new(
             dictionary! {
                 "Type" => "XObject",
@@ -1194,7 +1331,8 @@ mod tests {
                 "Matrix" => vec![1.into(), 0.into(), 0.into(), 1.into(), 0.into(), 0.into()],
                 "Length" => form_stream.len() as i64,
                 "Resources" => dictionary! {
-                    "Font" => dictionary! { "Fx" => font_id }
+                    "Font" => dictionary! { "Fx" => font_id },
+                    "XObject" => dictionary! { "Inner" => inner_id }
                 },
             },
             form_stream,
@@ -1247,5 +1385,51 @@ mod tests {
             .expect("缺少表单 XObject 文字");
         assert!((inner.x - 110.0).abs() < 0.5 && (inner.y - 70.0).abs() < 0.5);
         assert!((inner.size - 12.0).abs() < 0.1);
+        assert!(runs.iter().all(|run| run.text != "Outside form"));
+        let nested = runs
+            .iter()
+            .find(|run| run.text == "Inside inner")
+            .expect("缺少嵌套表单中仍在裁剪区域内的文字");
+        assert!((nested.x - 110.0).abs() < 0.5 && (nested.y - 80.0).abs() < 0.5);
+        assert!(runs.iter().all(|run| run.text != "Outside outer"));
+    }
+
+    #[test]
+    fn light_text_color_becomes_default_and_cjk_column_gap_gets_space() {
+        assert!(!is_readable_on_white(Rgb {
+            r: 0xff,
+            g: 0xff,
+            b: 0xff
+        }));
+        assert!(!is_readable_on_white(Rgb {
+            r: 0x80,
+            g: 0xc9,
+            b: 0xd6
+        }));
+        assert!(is_readable_on_white(Rgb {
+            r: 0x06,
+            g: 0x63,
+            b: 0x8f
+        }));
+
+        let previous = TextRun {
+            x: 50.0,
+            y: 440.0,
+            end_x: 84.0,
+            size: 8.5,
+            bold: false,
+            italic: false,
+            color: None,
+            font: None,
+            measured: true,
+            text: "输入电压".into(),
+        };
+        let next = TextRun {
+            x: 180.0,
+            end_x: 273.5,
+            text: "最大总电流（见参数表）".into(),
+            ..previous.clone()
+        };
+        assert!(gap_needs_space(&previous, &next));
     }
 }

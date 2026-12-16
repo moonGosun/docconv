@@ -17,7 +17,7 @@ fn main() -> ExitCode {
         Some("pdf-merge") => pdf_merge(&args[1..]),
         Some("pdf-extract") => pdf_extract(&args[1..]),
         _ => {
-            eprintln!("用法：\n  docconv-cli serve [--port 7878] [--no-open]\n  docconv-cli docx2pdf <输入.docx> <输出.pdf>\n  docconv-cli docx2typ <输入.docx> <输出.typ>\n  docconv-cli xlsx2pdf <输入.xlsx> <输出.pdf>\n  docconv-cli xlsx2typ <输入.xlsx> <输出.typ>\n  docconv-cli pptx2pdf <输入.pptx> <输出.pdf>\n  docconv-cli pptx2typ <输入.pptx> <输出.typ>\n  docconv-cli pdf2docx <输入.pdf> <输出.docx>\n  docconv-cli pdf2img <输入.pdf> <输出目录> [--dpi 300] [--format png|jpg] [--quality 92] [--pages 1-3,5]\n  docconv-cli pdf-merge <输出.pdf> <输入1.pdf> <输入2.pdf> ...\n  docconv-cli pdf-extract <输入.pdf> <输出.pdf> <页码，如 1-3,5>\n  docconv-cli typ <输入.typ> <输出.pdf>");
+            eprintln!("用法：\n  docconv-cli serve [--port 7878] [--no-open]\n  docconv-cli docx2pdf <输入.docx> <输出.pdf>\n  docconv-cli docx2typ <输入.docx> <输出.typ>\n  docconv-cli xlsx2pdf <输入.xlsx> <输出.pdf>\n  docconv-cli xlsx2typ <输入.xlsx> <输出.typ>\n  docconv-cli pptx2pdf <输入.pptx> <输出.pdf>\n  docconv-cli pptx2typ <输入.pptx> <输出.typ>\n  docconv-cli pdf2docx <输入.pdf> <输出.docx> [--layout visual|editable]\n  docconv-cli pdf2img <输入.pdf> <输出目录> [--dpi 300] [--format png|jpg] [--quality 92] [--pages 1-3,5]\n  docconv-cli pdf-merge <输出.pdf> <输入1.pdf> <输入2.pdf> ...\n  docconv-cli pdf-extract <输入.pdf> <输出.pdf> <页码，如 1-3,5>\n  docconv-cli typ <输入.typ> <输出.pdf>");
             Ok(())
         }
     };
@@ -110,13 +110,39 @@ fn pptx2typ(args: &[String]) -> docconv_core::Result<()> {
 }
 
 fn pdf2docx(args: &[String]) -> docconv_core::Result<()> {
-    let [input, output] = args else {
-        return Err(docconv_core::Error::Other(
-            "用法：docconv-cli pdf2docx <输入.pdf> <输出.docx>".into(),
-        ));
-    };
+    use docconv_core::Error::Other;
 
-    let docx = docconv_core::convert::pdf_to_docx(Path::new(input))?;
+    const USAGE: &str = "用法：docconv-cli pdf2docx <输入.pdf> <输出.docx> [--layout visual|editable]";
+    let Some((input, rest)) = args.split_first() else {
+        return Err(Other(USAGE.into()));
+    };
+    let Some((output, flags)) = rest.split_first() else {
+        return Err(Other(USAGE.into()));
+    };
+    let mut layout = "editable";
+    let mut index = 0usize;
+    while index < flags.len() {
+        match flags[index].as_str() {
+            "--layout" => {
+                let raw = flags
+                    .get(index + 1)
+                    .ok_or_else(|| Other(format!("参数 --layout 缺少取值\n{USAGE}")))?;
+                layout = raw;
+                index += 2;
+            }
+            other => return Err(Other(format!("未知参数：{other}\n{USAGE}"))),
+        }
+    }
+    if !matches!(layout, "visual" | "editable") {
+        return Err(Other(format!("版式无效：{layout}\n{USAGE}")));
+    }
+
+    let data = std::fs::read(input)?;
+    let docx = if layout == "visual" {
+        docconv_core::convert::pdf_bytes_to_visual_docx(&data)?
+    } else {
+        docconv_core::convert::pdf_bytes_to_docx(&data)?
+    };
     std::fs::write(output, docx)?;
     println!("已写入 {output}");
     Ok(())

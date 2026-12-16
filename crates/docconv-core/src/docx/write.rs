@@ -78,6 +78,62 @@ pub fn flow_to_docx(doc: &FlowDoc) -> Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
+/// PDF → DOCX 的“原样还原”：每页用一张高清渲染图铺满原始纸张大小。
+///
+/// 页面边距、页眉页脚全部置零，图片尺寸使用 PDF 页面在 72 DPI 下的 pt 尺寸换算成 EMU，
+/// 因此 Word 中看到的版式、图文、线条和颜色与 PDF 渲染结果一致，但文字不可编辑。
+pub fn visual_pdf_to_docx(images: &[crate::pdf::images::PdfPageImage]) -> Result<Vec<u8>> {
+    let Some(first) = images.first() else {
+        return Err(Error::Pdf("PDF 中没有页面".into()));
+    };
+
+    let mut document = Document::new()
+        .page_size(PageSize::new().size(
+            twips(first.width_pt).max(1) as u32,
+            twips(first.height_pt).max(1) as u32,
+        ))
+        .page_margin(PageMargin {
+            top: 0,
+            left: 0,
+            bottom: 0,
+            right: 0,
+            header: 0,
+            footer: 0,
+            gutter: 0,
+        });
+
+    for (index, image) in images.iter().enumerate() {
+        if image.width_px == 0 || image.height_px == 0 {
+            continue;
+        }
+        let width_emu = (image.width_pt * 12700.0).round().max(1.0) as u32;
+        let height_emu = (image.height_pt * 12700.0).round().max(1.0) as u32;
+        let pic = Pic::new_with_dimensions(image.bytes.clone(), image.width_px, image.height_px)
+            .size(width_emu, height_emu);
+        let mut paragraph = Paragraph::new()
+            .align(AlignmentType::Center)
+            .line_spacing(
+                DocxLineSpacing::new()
+                    .before(0)
+                    .after(0)
+                    .line_rule(LineSpacingType::Auto)
+                    .line(240),
+            )
+            .add_run(Run::new().add_image(pic));
+        if index > 0 {
+            paragraph = paragraph.page_break_before(true);
+        }
+        document = document.add_paragraph(paragraph);
+    }
+
+    let mut out = Cursor::new(Vec::new());
+    Docx::new()
+        .document(document)
+        .pack(&mut out)
+        .map_err(|err| Error::Other(format!("写入 Word 文档失败：{err}")))?;
+    Ok(out.into_inner())
+}
+
 /// 扫描件 PDF → DOCX：先按页嵌入原扫描图片（保留签名、勾选框和版面），
 /// 可选在末尾附上 OCR 识别出的可编辑文本。
 pub fn scanned_pdf_to_docx(

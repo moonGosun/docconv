@@ -78,3 +78,27 @@ fn pdf_fixture_renders_high_resolution_images() {
     let zip = pdf_to_images_zip(&pdf, &options, "sample").unwrap();
     assert!(zip.starts_with(b"PK"));
 }
+
+#[test]
+fn visual_pdf_to_docx_embeds_pages_at_original_page_size() {
+    let pdf = docconv_core::convert::docx_to_pdf(&fixture("sample.docx")).unwrap();
+    let pages = docconv_core::pdf::text::extract(&pdf).unwrap();
+    let docx = docconv_core::convert::pdf_bytes_to_visual_docx(&pdf).unwrap();
+    assert!(docx.starts_with(b"PK"));
+
+    let parsed = docconv_core::docx::parse_bytes(docx).expect("视觉还原 DOCX 应可解析");
+    assert_eq!(parsed.doc.blocks.len(), 1, "每页应只有一个整页图片段落");
+    assert_eq!(parsed.assets.len(), 1, "应嵌入一张整页图片");
+    assert!(
+        (parsed.doc.page.width_pt - pages[0].width).abs() < 0.1,
+        "页面宽度应与原 PDF 一致"
+    );
+    assert!(
+        (parsed.doc.page.height_pt - pages[0].height).abs() < 0.1,
+        "页面高度应与原 PDF 一致"
+    );
+
+    let back_to_pdf =
+        docconv_core::convert::flow_to_pdf(&parsed.doc, &parsed.assets).unwrap();
+    assert_eq!(docconv_core::pdf::page_count(&back_to_pdf).unwrap(), 1);
+}

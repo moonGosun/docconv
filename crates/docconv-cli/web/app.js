@@ -15,10 +15,11 @@ const MODES = {
   },
   pdf2docx: {
     title: "PDF 转 Word",
-    desc: "按文字坐标与字号重排 PDF 内容；扫描件自动 OCR 并重建文字与表格，生成可编辑的 .docx 文档。",
+    desc: "默认按原版版式整页高清还原；也可选择可编辑文字，按坐标与字号重排 PDF 内容。",
     accept: ".pdf",
     hint: "支持 .pdf，可一次选择多个文件，逐个转换后打包 ZIP（单文件直接下载）",
     multiple: true,
+    options: true,
   },
   pdf2img: {
     title: "PDF 转图片",
@@ -588,13 +589,23 @@ function setMode(mode) {
   $("file-input").multiple = !!cfg.multiple;
   $("options").classList.toggle("hidden", !cfg.options);
   const isImage = mode === "pdf2img";
+  const hasPages = isImage || mode === "pdf_extract";
+  document.querySelectorAll(".page-option").forEach((el) => {
+    el.classList.toggle("hidden", !hasPages);
+  });
+  document.querySelectorAll(".pdfdocx-option").forEach((el) => {
+    el.classList.toggle("hidden", mode !== "pdf2docx");
+  });
   document.querySelectorAll(".image-option").forEach((el) => {
     el.classList.toggle("hidden", !isImage);
   });
+  if (mode === "pdf2docx") $("pdfdocx-layout").value = "visual";
   $("pages").value = isImage ? "" : "1";
   $("pages").placeholder = isImage ? "留空为全部页面，例如 1-3,5" : "例如 1-3,5 或 3- / -2";
   $("option-hint").textContent = isImage
     ? "留空导出全部页面；默认 300 DPI 高清，600 DPI 适合打印，多页结果打包为 ZIP；批量时所有 PDF 共用这些选项"
+    : mode === "pdf2docx"
+      ? "原样还原：每页整版高清图，图文、表格线和颜色与 PDF 一致，但文字不可编辑；可编辑文字：重排后可继续修改。批量时所有 PDF 共用该选项"
     : "支持 1-3,5；3- 表示到末页；-2 表示从首页到第 2 页；批量时所有 PDF 共用同一页码";
   document.title = `${cfg.title} · docconv`;
   document.querySelectorAll(".nav-item").forEach((el) => {
@@ -1072,6 +1083,11 @@ function buildConversionRequest(mode) {
     params.set("dpi", dpi);
     params.set("format", format);
     note = `${dpi} DPI · ${format === "png" ? "PNG 无损" : "JPG"} · ${pages ? `第 ${pages} 页` : "全部页面"}`;
+  }
+  if (mode === "pdf2docx") {
+    const layout = $("pdfdocx-layout").value === "editable" ? "editable" : "visual";
+    params.set("layout", layout);
+    note = layout === "visual" ? "原样还原 · 文字不可编辑" : "可编辑文字 · 重排";
   }
   return { params, note, error: "" };
 }
@@ -1621,6 +1637,8 @@ function showDownloadOnly(entry, kind) {
     suffix = `${entry.note} · ZIP 打包，解压后查看`;
   } else if (entry.mode === "pdf2img") {
     suffix = `${entry.note || "高清图片"} · ZIP 打包，解压后查看原图`;
+  } else if (entry.mode === "pdf2docx" && entry.note) {
+    suffix = `${entry.note} · 该格式不支持浏览器内预览，请下载后查看`;
   }
   $("result-sub").textContent = `${MODES[entry.mode]?.title || entry.mode} · ${formatSize(entry.size)} · ${formatClock(entry.createdAt)} · ${suffix}`;
   const link = $("result-download");

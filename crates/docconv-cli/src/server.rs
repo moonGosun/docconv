@@ -216,7 +216,8 @@ fn dispatch(request: &HttpRequest) -> HttpResponse {
     let dpi = params.get("dpi").map(String::as_str).unwrap_or("");
     let format = params.get("format").map(String::as_str).unwrap_or("");
     let quality = params.get("quality").map(String::as_str).unwrap_or("");
-    match convert_request(task, pages, dpi, format, quality, &request.body) {
+    let layout = params.get("layout").map(String::as_str).unwrap_or("");
+    match convert_request(task, pages, dpi, format, quality, layout, &request.body) {
         Ok((bytes, filename, content_type)) => HttpResponse::new(200, content_type, bytes)
             .with_header(
                 "Content-Disposition",
@@ -350,6 +351,7 @@ fn convert_request(
     dpi: &str,
     format: &str,
     quality: &str,
+    layout: &str,
     body: &[u8],
 ) -> Result<(Vec<u8>, String, &'static str), String> {
     let files = parse_uploads(body)?;
@@ -399,7 +401,12 @@ fn convert_request(
         }
         "pdf2docx" => {
             let (name, data) = &files[0];
-            let bytes = convert::pdf_bytes_to_docx(data).map_err(|err| err.to_string())?;
+            let bytes = match layout.trim() {
+                "" | "editable" => convert::pdf_bytes_to_docx(data),
+                "visual" => convert::pdf_bytes_to_visual_docx(data),
+                _ => return Err("PDF 转 Word 的版式参数无效。".into()),
+            }
+            .map_err(|err| err.to_string())?;
             Ok((
                 bytes,
                 format!("{}.docx", file_stem(name)),

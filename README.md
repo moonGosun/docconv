@@ -10,7 +10,7 @@
 | `docconv-cli docx2typ <输入.docx> <输出.typ>` | Word 文档 → Typst 源文件，便于二次排版 |
 | `docconv-cli xlsx2pdf` / `xlsx2typ` | 电子表格 → PDF / Typst（多工作表、合并单元格、主题色、数字格式、隐藏表过滤） |
 | `docconv-cli pptx2pdf` / `pptx2typ` | 演示文稿 → PDF / Typst（形状、文本框、表格、图片、占位符与母版/版式继承） |
-| `docconv-cli pdf2docx <输入.pdf> <输出.docx>` | 按版面分析重排 PDF 文字为 Word 文档；纯扫描件自动 OCR（macOS Vision，中文/英文、离线）并检测表格线，重建可编辑的文字、统一字号与带边框的 Word 表格；OCR 不可用时退化为嵌入原扫描页图片 |
+| `docconv-cli pdf2docx <输入.pdf> <输出.docx> [--layout visual\|editable]` | PDF → Word。默认 `editable`：按版面分析重排文字，纯扫描件自动 OCR（macOS Vision，中文/英文、离线）并检测表格线，重建可编辑的文字、统一字号与带边框的 Word 表格；OCR 不可用时退化为嵌入原扫描页图片。`--layout visual`：每页整页高清图写入 Word，原样还原版式（文字不可编辑） |
 | `docconv-cli pdf2img <输入.pdf> <输出目录> [--dpi 300] [--format png\|jpg] [--quality 92] [--pages 1-3,5]` | 把 PDF 每页渲染成高清图片（默认 300 DPI，支持 36–600 DPI、PNG/JPG；可指定页码），输出到目录，文件名形如 `<输入名>-page-001.png` |
 | `docconv-cli pdf-merge <输出.pdf> <输入1.pdf> ...` | 合并多个 PDF |
 | `docconv-cli pdf-extract <输入.pdf> <输出.pdf> <页码>` | 抽取页面，支持 `1-3,5`、`3-`（到末页）、`-3`（从首页到第 3 页） |
@@ -22,6 +22,8 @@
 需要 Rust 稳定工具链（edition 2021）。首次构建会编译 Typst 相关依赖，耗时稍长。
 
 macOS 上扫描件 OCR 由系统自带的 Swift / Vision 框架完成（需要 Xcode Command Line Tools 提供 `swiftc`）；没有 `swiftc` 时仍可正常构建，扫描件只嵌入页面图片，不会生成空白 Word。扫描件重排会在图片中检测表格横竖线，将 OCR 文字框映射到单元格，重建 Word 表格并按文字宽度估算字号。
+
+网页界面的 PDF 转 Word 默认使用“原样还原”（`layout=visual`）：按 200 DPI 将每页整页渲染并铺满 Word 页面，图片、产品图、尺寸图、接线图、表格线和颜色与 PDF 一致，但文字不可编辑。选择“可编辑文字（重排）”则使用 `layout=editable` 的文字重排流程。CLI 的 `pdf2docx` 默认保持 `editable`，需要原版视觉时传 `--layout visual`。
 
 ```bash
 cargo build --release
@@ -45,7 +47,7 @@ cargo build --release
 - 右侧：转换历史（保存在浏览器 IndexedDB，可重新预览、下载、删除）
 - 切换左侧转换模式时会自动收起下方预览区，避免残留上一个模式的结果；点击历史记录可随时重新打开
 - 转换过程中显示阶段文字、百分比和进度条（上传进度按真实字节计算，转换阶段按耗时平滑推进），完成后自动展示结果
-- 文档转 PDF、文档转 Typst、PDF 转 Word、PDF 转图片与 PDF 页面抽取支持多文件批量转换：按列表顺序逐个转换，多个结果自动打包为 ZIP；单个文件仍直接生成结果。批量转换支持失败项重试与中途取消，单次选中的文件总大小上限为 300 MB；PDF 转图片与 PDF 页面抽取的选项对批次内所有 PDF 生效
+- 文档转 PDF、文档转 Typst、PDF 转 Word、PDF 转图片与 PDF 页面抽取支持多文件批量转换：按列表顺序逐个转换，多个结果自动打包为 ZIP；单个文件仍直接生成结果。批量转换支持失败项重试与中途取消，单次选中的文件总大小上限为 300 MB；PDF 转 Word、PDF 转图片与 PDF 页面抽取的选项对批次内所有 PDF 生效
 - 结果区：左侧页面缩略图 + 中间文档预览 + 顶部翻页 / 缩放工具栏 + 右侧文件信息与操作
   - PDF 使用内置 PDF.js 渲染页面，支持真实缩略图、翻页与缩放
   - Typst 以带行号的源码只读展示，支持一键复制
@@ -114,7 +116,7 @@ PDF 转图片有独立单元测试（DPI/格式参数校验）与 fixture 端到
 ## 已知限制
 
 - 不执行 Excel 公式；仅显示文件中已缓存的计算结果，没有缓存值的公式单元格会留空。
-- PDF → DOCX 是基于文字坐标和字号的启发式重排，不保留原 PDF 的版面图片、矢量图形或精确分栏。
+- PDF → DOCX 的 `editable` 模式是基于文字坐标和字号的启发式重排，不保留原 PDF 的版面图片、矢量图形或精确分栏。需要原版视觉时使用 `visual`（网页界面默认）：每页作为整页高清图嵌入 Word，版式、图片、表格线和颜色与 PDF 渲染结果一致，但文字不可编辑，也不会生成 Word 原生的文字、表格或图片对象。
 - Typst 输出面向通用排版；复杂 SmartArt、图表对象、动画等 Office 专有特性会被忽略或退化为文本/表格。
 - XLSX 页面设置、打印区域仅做基础映射；跨页分页由 Typst 表格自动处理。
 

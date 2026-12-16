@@ -70,6 +70,9 @@ pub struct PdfPageImage {
     pub page_number: usize,
     pub width_px: u32,
     pub height_px: u32,
+    /// 页面在 PDF 中的显示尺寸（pt），用于原样嵌入 Word 时还原纸张大小。
+    pub width_pt: f32,
+    pub height_pt: f32,
     pub format: PdfImageFormat,
     pub bytes: Vec<u8>,
 }
@@ -181,6 +184,8 @@ pub fn pdf_to_images(data: &[u8], options: &PdfImageOptions) -> Result<Vec<PdfPa
             page_number: page_index + 1,
             width_px,
             height_px,
+            width_pt: width_pt as f32,
+            height_pt: height_pt as f32,
             format: options.format,
             bytes: encoded,
         });

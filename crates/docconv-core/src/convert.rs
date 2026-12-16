@@ -83,6 +83,20 @@ pub fn pdf_bytes_to_docx(data: &[u8]) -> Result<Vec<u8>> {
     scanned_pdf_to_docx(data)
 }
 
+/// PDF → Word 的“原样还原”：逐页高清渲染后，把整页图铺满原始纸张大小。
+///
+/// 图文位置、图片、表格线、颜色与 PDF 渲染结果一致，但不生成可编辑文字。
+pub fn pdf_bytes_to_visual_docx(data: &[u8]) -> Result<Vec<u8>> {
+    let options = crate::pdf::images::PdfImageOptions {
+        dpi: 200.0,
+        format: crate::pdf::images::PdfImageFormat::Png,
+        quality: 92,
+        pages: None,
+    };
+    let images = crate::pdf::images::pdf_to_images(data, &options)?;
+    crate::docx::write::visual_pdf_to_docx(&images)
+}
+
 /// 没有可提取文字的扫描件：优先本地 OCR 并重建文字/表格；OCR 不可用时至少嵌入页面图片，不再输出空白文档。
 fn scanned_pdf_to_docx(data: &[u8]) -> Result<Vec<u8>> {
     #[cfg(docconv_ocr_swift)]

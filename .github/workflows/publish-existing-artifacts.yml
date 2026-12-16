@@ -1,0 +1,42 @@
+name: Publish verified build artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Workflow run ID containing the docconv macOS/Windows artifacts"
+        required: true
+        type: string
+      tag:
+        description: "Existing GitHub release tag to attach the installers to"
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: release-assets
+
+      - name: Attach installers to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          find release-assets -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' \) -print0 |
+            while IFS= read -r -d '' file; do
+              gh release upload "$RELEASE_TAG" "$file" --clobber
+            done
+          gh release view "$RELEASE_TAG" --json assets --jq '[.assets[].name] | join(", ")'

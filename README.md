@@ -45,10 +45,11 @@ cargo build --release
 - 右侧：转换历史（保存在浏览器 IndexedDB，可重新预览、下载、删除）
 - 切换左侧转换模式时会自动收起下方预览区，避免残留上一个模式的结果；点击历史记录可随时重新打开
 - 转换过程中显示阶段文字、百分比和进度条（上传进度按真实字节计算，转换阶段按耗时平滑推进），完成后自动展示结果
+- 文档转 PDF、文档转 Typst、PDF 转 Word、PDF 转图片与 PDF 页面抽取支持多文件批量转换：按列表顺序逐个转换，多个结果自动打包为 ZIP；单个文件仍直接生成结果。批量转换支持失败项重试与中途取消，单次选中的文件总大小上限为 300 MB；PDF 转图片与 PDF 页面抽取的选项对批次内所有 PDF 生效
 - 结果区：左侧页面缩略图 + 中间文档预览 + 顶部翻页 / 缩放工具栏 + 右侧文件信息与操作
   - PDF 使用内置 PDF.js 渲染页面，支持真实缩略图、翻页与缩放
   - Typst 以带行号的源码只读展示，支持一键复制
-  - PDF 转图片可选页码、清晰度（150 / 300 / 600 DPI）与 PNG / JPG 格式；多页结果自动打包为 ZIP，在结果卡中直接下载
+  - PDF 转图片可选页码、清晰度（150 / 300 / 600 DPI）与 PNG / JPG 格式；多页结果自动打包为 ZIP，在结果卡中直接下载；批量时所有 PDF 共用同一组选项
   - Word / Excel / PowerPoint 等不支持浏览器内预览的格式不展示预览，转换为「文件已生成」下载卡片（仍可从在历史记录中重新打开）
 
 服务只监听 `127.0.0.1`，转换全部在本机完成。PDF.js 位于 `crates/docconv-cli/web/vendor/`，遵循 Apache-2.0 许可证（见同目录 `LICENSE`）。
@@ -71,8 +72,6 @@ npm run desktop:build    # 打包当前平台的安装包
 
 - macOS：`macos/docconv.app`、`dmg/docconv_*.dmg`
 - Windows：`msi/docconv_*.msi`、`nsis/docconv_*_x64-setup.exe`
-
-跨平台说明：本机 macOS 无法直接生成 Windows 安装包。把分支推送到 GitHub 后，手动运行（或推送 `v*` 标签触发）`.github/workflows/build-desktop.yml`，即可同时得到 macOS 与 Windows 构建产物。Windows 上缺少 Swift / Vision，扫描件 PDF 转 Word 会退化为嵌入页面图片；文字型 PDF 转 Word、Office 转 PDF/Typst、PDF 转图片、抽页、合并均不受影响。
 
 ## 作为库使用
 

@@ -239,6 +239,12 @@ button:focus-visible, a:focus-visible, .dropzone:focus-visible, .history-item:fo
 .file-status.working { background: var(--primary-soft); color: var(--primary); }
 .file-status.done { background: #ebf2ff; color: #4e6de0; }
 .file-status.error { background: #fff1f1; color: var(--danger); }
+.file-status.canceled { background: #fff7e8; color: #a26a1a; }
+.file-error {
+  display: block; margin-top: 2px; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--danger); font-size: 10.5px;
+}
 .file-status .spinner { width: 10px; height: 10px; border-width: 1.5px; }
 .file-eye, .remove {
   width: 28px; height: 28px; flex: none; padding: 0;
@@ -250,7 +256,7 @@ button:focus-visible, a:focus-visible, .dropzone:focus-visible, .history-item:fo
 .file-eye:hover { background: var(--primary-soft); color: var(--primary); }
 .remove:hover { background: #fff1f1; color: var(--danger); }
 
-.actions { display: flex; align-items: center; gap: 9px; margin-top: 16px; }
+.actions { display: flex; align-items: center; gap: 9px; margin-top: 16px; flex-wrap: wrap; }
 button.primary, a.primary, .download-green, .side-download {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   border: none; text-decoration: none; cursor: pointer;
@@ -640,6 +646,8 @@ button.ghost:disabled { opacity: 0.45; cursor: not-allowed; }
   .preview-title h3 { max-width: 220px; }
   .preview-stage { height: 430px; padding: 12px; }
   .doc-page { padding: 28px 24px; min-height: 390px; }
-  .file-status { display: none; }
+  .file-row { gap: 8px; }
+  .file-status { font-size: 10px; padding: 2px 7px; }
+  .file-error { white-space: normal; }
   .page-foot { padding: 0 14px 16px; }
 }

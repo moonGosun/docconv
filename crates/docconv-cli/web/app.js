@@ -3,37 +3,37 @@ const MODES = {
     title: "文档转 PDF",
     desc: "把 Word、Excel 或 PowerPoint 文件转换为 PDF，保留标题、表格、图片和排版样式。",
     accept: ".docx,.xlsx,.pptx",
-    hint: "支持 .docx / .xlsx / .pptx，单个文件",
-    multiple: false,
+    hint: "支持 .docx / .xlsx / .pptx，可一次选择多个文件，逐个转换后打包 ZIP（单文件直接下载）",
+    multiple: true,
   },
   office2typ: {
     title: "文档转 Typst",
     desc: "把 Office 文档转换为可继续编辑的 Typst 源文件（.typ），方便二次排版。",
     accept: ".docx,.xlsx,.pptx",
-    hint: "支持 .docx / .xlsx / .pptx，单个文件",
-    multiple: false,
+    hint: "支持 .docx / .xlsx / .pptx，可一次选择多个文件，逐个转换后打包 ZIP（单文件直接下载）",
+    multiple: true,
   },
   pdf2docx: {
     title: "PDF 转 Word",
     desc: "按文字坐标与字号重排 PDF 内容；扫描件自动 OCR 并重建文字与表格，生成可编辑的 .docx 文档。",
     accept: ".pdf",
-    hint: "支持 .pdf，单个文件",
-    multiple: false,
+    hint: "支持 .pdf，可一次选择多个文件，逐个转换后打包 ZIP（单文件直接下载）",
+    multiple: true,
   },
   pdf2img: {
     title: "PDF 转图片",
     desc: "把 PDF 的每一页渲染为高清图片，支持 PNG / JPG 与 150–600 DPI，多页结果自动打包为 ZIP。",
     accept: ".pdf",
-    hint: "支持 .pdf，单个文件",
-    multiple: false,
+    hint: "支持 .pdf，可一次选择多个文件，逐个转换后打包 ZIP（单文件直接下载）",
+    multiple: true,
     options: true,
   },
   pdf_extract: {
     title: "PDF 页面抽取",
     desc: "从 PDF 中抽取指定页码，支持区间与开放范围写法。",
     accept: ".pdf",
-    hint: "支持 .pdf，单个文件",
-    multiple: false,
+    hint: "支持 .pdf，可一次选择多个文件，逐个转换后打包 ZIP（单文件直接下载）",
+    multiple: true,
     options: true,
   },
   pdf_merge: {
@@ -49,13 +49,16 @@ const TYPE_LABELS = { pdf: "PDF", docx: "DOC", xlsx: "XLS", pptx: "PPT", typ: "T
 const HISTORY_DB = "docconv-history";
 const HISTORY_STORE = "entries";
 const HISTORY_LIMIT = 24;
+const MAX_BATCH_BYTES = 300 * 1024 * 1024;
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   mode: "office2pdf",
   files: [],
+  fileStates: [],
   fileStatus: "idle",
+  fileError: "",
   currentEntryId: null,
   entries: [],
   activeEntryId: null,
@@ -66,6 +69,8 @@ const state = {
   fileProgress: 0,
   xhr: null,
   dbPromise: null,
+  batchEntryId: null,
+  cancelRequested: false,
 };
 
 let previewToken = 0;
@@ -245,6 +250,23 @@ function addHistory(entryData) {
   return entry;
 }
 
+function updateHistoryEntry(id, entryData) {
+  const index = state.entries.findIndex((entry) => entry.id === id);
+  if (index < 0) return null;
+  const previous = state.entries[index];
+  URL.revokeObjectURL(previous.url);
+  const entry = {
+    ...previous,
+    ...entryData,
+    id,
+    url: URL.createObjectURL(entryData.blob),
+  };
+  state.entries[index] = entry;
+  renderHistory();
+  dbPut(historyRecord(entry)).catch(() => {});
+  return entry;
+}
+
 function deleteHistoryEntry(id) {
   const index = state.entries.findIndex((entry) => entry.id === id);
   if (index < 0) return;
@@ -346,6 +368,40 @@ function openEntry(entry, options = {}) {
 }
 
 /* ---------------- upload & convert ---------------- */
+function isBatchMode(mode) {
+  return ["office2pdf", "office2typ", "pdf2docx", "pdf2img", "pdf_extract"].includes(mode);
+}
+
+function isBatchView() {
+  return isBatchMode(state.mode) && state.files.length > 1;
+}
+
+function blankFileState() {
+  return { status: "idle", progress: 0, error: "", blob: null };
+}
+
+function resetFileStates() {
+  state.fileStates = state.files.map(() => blankFileState());
+  state.fileProgress = 0;
+}
+
+function ensureFileStates() {
+  if (state.fileStates.length !== state.files.length) resetFileStates();
+}
+
+function totalFileBytes(files) {
+  return files.reduce((sum, file) => sum + (file.size || 0), 0);
+}
+
+function checkBatchSize(files) {
+  const total = totalFileBytes(files);
+  if (total > MAX_BATCH_BYTES) {
+    showError(`选中的文件总大小为 ${formatSize(total)}，超过单次 300 MB 的上限，请减少文件后再试。`);
+    return false;
+  }
+  return true;
+}
+
 function clearStatus() {
   const el = $("status");
   el.className = "status hidden";
@@ -374,7 +430,7 @@ function stopProgress() {
   }
 }
 
-function setProgress(percent, label, detail) {
+function setProgress(percent, label, detail, updateRows = true) {
   const value = Math.max(0, Math.min(100, Math.round(percent)));
   state.fileProgress = value;
   const fill = $("progress-fill");
@@ -391,9 +447,11 @@ function setProgress(percent, label, detail) {
     const span = btn.querySelector("span");
     if (span) span.textContent = `转换中 ${value}%`;
   }
-  document.querySelectorAll(".file-progress-num").forEach((el) => {
-    el.textContent = `${value}%`;
-  });
+  if (updateRows) {
+    document.querySelectorAll(".file-progress-num").forEach((el) => {
+      el.textContent = `${value}%`;
+    });
+  }
 }
 
 function setWorkspaceVisible(visible) {
@@ -486,6 +544,20 @@ function setConvertLoading(loading) {
   }
 }
 
+function setCancelState(canceling) {
+  const btn = $("cancel-btn");
+  if (!btn) return;
+  btn.disabled = !!canceling;
+  btn.textContent = canceling ? "正在取消…" : "取消转换";
+}
+
+function setCancelVisible(visible) {
+  const btn = $("cancel-btn");
+  if (!btn) return;
+  btn.classList.toggle("hidden", !visible);
+  if (!visible) setCancelState(false);
+}
+
 function setMode(mode) {
   if (state.xhr) {
     const xhr = state.xhr;
@@ -495,14 +567,19 @@ function setMode(mode) {
   state.jobToken += 1;
   stopProgress();
   state.converting = false;
+  state.cancelRequested = false;
   state.fileProgress = 0;
   setConvertLoading(false);
+  setCancelVisible(false);
   clearStatus();
   state.mode = mode;
   state.files = [];
+  state.fileStates = [];
   state.fileStatus = "idle";
+  state.fileError = "";
   state.currentEntryId = null;
   state.activeEntryId = null;
+  state.batchEntryId = null;
   const cfg = MODES[mode];
   $("mode-title").textContent = cfg.title;
   $("mode-desc").textContent = cfg.desc;
@@ -517,8 +594,8 @@ function setMode(mode) {
   $("pages").value = isImage ? "" : "1";
   $("pages").placeholder = isImage ? "留空为全部页面，例如 1-3,5" : "例如 1-3,5 或 3- / -2";
   $("option-hint").textContent = isImage
-    ? "留空导出全部页面；默认 300 DPI 高清，600 DPI 适合打印，多页结果打包为 ZIP"
-    : "支持 1-3,5；3- 表示到末页；-2 表示从首页到第 2 页";
+    ? "留空导出全部页面；默认 300 DPI 高清，600 DPI 适合打印，多页结果打包为 ZIP；批量时所有 PDF 共用这些选项"
+    : "支持 1-3,5；3- 表示到末页；-2 表示从首页到第 2 页；批量时所有 PDF 共用同一页码";
   document.title = `${cfg.title} · docconv`;
   document.querySelectorAll(".nav-item").forEach((el) => {
     el.classList.toggle("active", el.dataset.mode === mode);
@@ -529,9 +606,34 @@ function setMode(mode) {
   refreshButtons();
 }
 
+function retryableCount() {
+  return state.fileStates.filter((item) => item.status !== "done").length;
+}
+
+function updateRetryButton() {
+  const btn = $("retry-btn");
+  if (!btn) return;
+  const hasFailure = state.fileStates.some(
+    (item) => item.status === "error" || item.status === "canceled"
+  );
+  const show = isBatchView() && !state.converting && hasFailure;
+  btn.classList.toggle("hidden", !show);
+  btn.disabled = state.converting;
+  if (show) btn.textContent = `重试未完成项 (${retryableCount()})`;
+}
+
 function refreshButtons() {
   $("convert-btn").disabled = state.files.length === 0 || state.converting;
   $("clear-btn").disabled = state.files.length === 0 || state.converting;
+  setCancelVisible(state.converting);
+  updateRetryButton();
+}
+
+function fileStateAt(index) {
+  if (isBatchView()) {
+    return state.fileStates[index] || blankFileState();
+  }
+  return { status: state.fileStatus, progress: state.fileProgress, error: state.fileError, blob: null };
 }
 
 function renderFiles() {
@@ -540,7 +642,9 @@ function renderFiles() {
   state.files.forEach((file, index) => {
     const row = document.createElement("div");
     row.className = "file-row";
+    row.dataset.index = String(index);
 
+    const itemState = fileStateAt(index);
     const kind = kindOf(file.name);
     const tile = makeTypeTile(kind);
     const info = document.createElement("div");
@@ -554,23 +658,38 @@ function renderFiles() {
     meta.textContent = `${formatSize(file.size)} · ${(extOf(file.name) || "文件").toUpperCase()} 文件`;
     info.append(name, meta);
 
+    if (itemState.status === "error" && itemState.error) {
+      const error = document.createElement("span");
+      error.className = "file-error";
+      error.textContent = `失败原因：${itemState.error}`;
+      error.title = itemState.error;
+      info.appendChild(error);
+    }
+
     const status = document.createElement("span");
-    const statusText = {
-      idle: "待转换",
-      working: "转换中…",
-      done: "已转换",
-      error: "转换失败",
-    }[state.fileStatus] || "待转换";
-    status.className = `file-status ${state.fileStatus === "idle" ? "" : state.fileStatus}`.trim();
-    if (state.fileStatus === "working") {
-      status.innerHTML = `<span class="file-progress-text">转换中 <span class="file-progress-num">${state.fileProgress || 0}%</span></span>`;
+    const statusValue = itemState.status || "idle";
+    status.className = `file-status${statusValue === "idle" ? "" : ` ${statusValue}`}`;
+    if (statusValue === "working") {
+      const text = document.createElement("span");
+      text.className = "file-progress-text";
+      text.textContent = "转换中 ";
+      const num = document.createElement("span");
+      num.className = "file-progress-num";
+      num.textContent = `${itemState.progress || 0}%`;
+      text.appendChild(num);
+      status.appendChild(text);
     } else {
-      status.textContent = statusText;
+      status.textContent = {
+        idle: "待转换",
+        done: "已转换",
+        error: "转换失败",
+        canceled: "已取消",
+      }[statusValue] || "待转换";
     }
 
     row.append(tile, info, status);
 
-    if (state.fileStatus === "done" && state.currentEntryId) {
+    if (!isBatchView() && statusValue === "done" && state.currentEntryId) {
       const entry = state.entries.find((item) => item.id === state.currentEntryId);
       if (entry) {
         const eye = document.createElement("button");
@@ -594,8 +713,12 @@ function renderFiles() {
     remove.addEventListener("click", () => {
       if (state.converting) return;
       state.files.splice(index, 1);
+      resetFileStates();
       state.fileStatus = "idle";
+      state.fileError = "";
       state.currentEntryId = null;
+      state.batchEntryId = null;
+      state.cancelRequested = false;
       clearStatus();
       renderFiles();
       refreshButtons();
@@ -617,17 +740,25 @@ function addFiles(fileList) {
     return;
   }
   if (!incoming.length) return;
+  let nextFiles;
   if (cfg.multiple) {
+    nextFiles = [...state.files];
     for (const file of incoming) {
-      if (!state.files.some((f) => f.name === file.name && f.size === file.size)) {
-        state.files.push(file);
+      if (!nextFiles.some((f) => f.name === file.name && f.size === file.size)) {
+        nextFiles.push(file);
       }
     }
   } else {
-    state.files = incoming.slice(0, 1);
+    nextFiles = incoming.slice(0, 1);
   }
+  if (!checkBatchSize(nextFiles)) return;
+  state.files = nextFiles;
+  resetFileStates();
   state.fileStatus = "idle";
+  state.fileError = "";
   state.currentEntryId = null;
+  state.batchEntryId = null;
+  state.cancelRequested = false;
   clearStatus();
   renderFiles();
   refreshButtons();
@@ -661,24 +792,277 @@ function outputName(mode, files) {
   }
 }
 
-async function convert() {
-  if (!state.files.length || state.converting) return;
-  clearStatus();
-  const mode = state.mode;
-  const files = [...state.files];
-  if (mode === "pdf_merge" && files.length < 2) {
-    showError("PDF 合并至少需要 2 个文件。");
-    return;
+async function requestConversion(files, params, phases, job, onProgress) {
+  if (job !== state.jobToken) throw Object.assign(new Error("转换已取消"), { canceled: true });
+  const payload = await buildPayload(files);
+  if (job !== state.jobToken || state.cancelRequested) {
+    throw Object.assign(new Error("转换已取消"), { canceled: true });
   }
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    state.xhr = xhr;
+    xhr.open("POST", `/api/convert?${params.toString()}`);
+    xhr.responseType = "blob";
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    let phaseStart = 0;
+    let converting = false;
+    let settled = false;
+    const report = (percent, label, detail) => {
+      if (settled || job !== state.jobToken) return;
+      onProgress(percent, label, detail);
+    };
+    const startConversionPhase = () => {
+      if (converting || settled) return;
+      converting = true;
+      if (job !== state.jobToken) return;
+      phaseStart = performance.now();
+      report(28, phases[0], "文件已上传，正在本机转换");
+      stopProgress();
+      state.progressTimer = setInterval(() => {
+        if (job !== state.jobToken) return;
+        const elapsed = performance.now() - phaseStart;
+        const percent = 28 + 66 * (1 - Math.exp(-elapsed / 5000));
+        const idx = Math.min(phases.length - 1, Math.floor(elapsed / 3000));
+        report(Math.min(94, percent), phases[idx], "请稍候，文件仅在本机处理");
+      }, 160);
+    };
+    xhr.upload.onprogress = (event) => {
+      if (settled || job !== state.jobToken || !event.lengthComputable) return;
+      const percent = 2 + 24 * (event.loaded / event.total);
+      report(percent, "正在上传文件…", `已上传 ${Math.round((event.loaded / event.total) * 100)}%`);
+    };
+    xhr.upload.onload = startConversionPhase;
+    xhr.onload = () => {
+      if (job !== state.jobToken) return;
+      settled = true;
+      stopProgress();
+      if (state.xhr === xhr) state.xhr = null;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        report(100, "转换完成", "正在准备预览与下载");
+        resolve(xhr.response);
+      } else {
+        const failed = xhr.response;
+        const fallback = new Error(`服务器返回 ${xhr.status}`);
+        if (failed && typeof failed.text === "function") {
+          failed.text().then(
+            (text) => reject(text ? new Error(text) : fallback),
+            () => reject(fallback)
+          );
+        } else {
+          reject(fallback);
+        }
+      }
+    };
+    xhr.onerror = () => {
+      settled = true;
+      stopProgress();
+      if (state.xhr === xhr) state.xhr = null;
+      reject(new Error("无法连接到本地服务"));
+    };
+    xhr.onabort = () => {
+      settled = true;
+      stopProgress();
+      if (state.xhr === xhr) state.xhr = null;
+      reject(Object.assign(new Error("转换已取消"), { canceled: true }));
+    };
+    xhr.send(payload);
+  });
+}
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let value = i;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = value & 1 ? (0xedb88320 ^ (value >>> 1)) : value >>> 1;
+    }
+    table[i] = value >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function dosDateTime(date = new Date()) {
+  const time = ((date.getHours() & 0x1f) << 11) | ((date.getMinutes() & 0x3f) << 5) | ((date.getSeconds() >>> 1) & 0x1f);
+  const day = (((date.getFullYear() - 1980) & 0x7f) << 9) | (((date.getMonth() + 1) & 0x0f) << 5) | (date.getDate() & 0x1f);
+  return { time, date: day };
+}
+
+function zipTimestamp(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
+function uniqueZipName(name, used) {
+  const keyOf = (value) => value.toLowerCase();
+  let candidate = name;
+  let index = 2;
+  while (used.has(keyOf(candidate))) {
+    const dot = name.lastIndexOf(".");
+    const stem = dot > 0 ? name.slice(0, dot) : name;
+    const ext = dot > 0 ? name.slice(dot) : "";
+    candidate = `${stem} (${index})${ext}`;
+    index += 1;
+  }
+  used.add(keyOf(candidate));
+  return candidate;
+}
+
+async function buildZipBlob(entries) {
+  const encoder = new TextEncoder();
+  const { time, date } = dosDateTime();
+  const localChunks = [];
+  const centralChunks = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const data = new Uint8Array(await entry.blob.arrayBuffer());
+    const nameBytes = encoder.encode(entry.name);
+    const checksum = crc32(data);
+
+    const local = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, time, true);
+    lv.setUint16(12, date, true);
+    lv.setUint32(14, checksum, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    localChunks.push(local, data);
+
+    const central = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(central.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 0x0314, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, time, true);
+    cv.setUint16(14, date, true);
+    cv.setUint32(16, checksum, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    central.set(nameBytes, 46);
+    centralChunks.push(central);
+
+    offset += local.length + data.length;
+  }
+
+  if (entries.length > 0xffff || offset > 0xffffffff) {
+    throw new Error("批量结果过大，无法打包为 ZIP");
+  }
+  const centralSize = centralChunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  return new Blob([...localChunks, ...centralChunks, end], { type: "application/zip" });
+}
+
+function successfulItems() {
+  return state.files
+    .map((file, index) => ({ file, item: state.fileStates[index] }))
+    .filter(({ item }) => item && item.status === "done" && item.blob);
+}
+
+async function publishBatchZip(mode, started, job, optionNote = "") {
+  const successes = successfulItems();
+  if (!successes.length) return null;
+  const summary = `批量转换 · 成功 ${successes.length} / 共 ${state.files.length} 个`;
+  const used = new Set();
+  const entries = successes.map(({ file, item }) => ({
+    name: uniqueZipName(outputName(mode, [file]), used),
+    blob: item.blob,
+  }));
+  const zipBlob = await buildZipBlob(entries);
+  if (job !== state.jobToken) return null;
+  const entryData = {
+    name: `docconv-batch-${zipTimestamp()}.zip`,
+    mode,
+    size: zipBlob.size,
+    duration: (performance.now() - started) / 1000,
+    createdAt: Date.now(),
+    blob: zipBlob,
+    source: successes.map(({ file }) => file.name).join(" + "),
+    note: optionNote ? `${summary} · ${optionNote}` : summary,
+  };
+  let entry = null;
+  if (state.batchEntryId) {
+    entry = updateHistoryEntry(state.batchEntryId, entryData);
+  }
+  if (!entry) {
+    entry = addHistory(entryData);
+    state.batchEntryId = entry.id;
+  }
+  return entry;
+}
+
+function updateRowProgress(index, percent) {
+  const row = $("file-list").querySelector(`.file-row[data-index="${index}"]`);
+  if (!row) return;
+  const num = row.querySelector(".file-progress-num");
+  if (num) num.textContent = `${percent}%`;
+}
+
+function updateBatchProgress() {
+  const total = state.files.length;
+  if (!total) return;
+  const counts = { done: 0, error: 0, canceled: 0 };
+  state.fileStates.forEach((item) => {
+    if (Object.prototype.hasOwnProperty.call(counts, item.status)) counts[item.status] += 1;
+  });
+  const workingIndex = state.fileStates.findIndex((item) => item.status === "working");
+  const working = workingIndex >= 0 ? state.fileStates[workingIndex] : null;
+  const completed = counts.done + counts.error + counts.canceled;
+  const fraction = completed + (working ? Math.max(0, Math.min(100, working.progress)) / 100 : 0);
+  const percent = Math.min(100, (fraction / total) * 100);
+  const label = working
+    ? `正在转换第 ${workingIndex + 1}/${total} 个 · 成功 ${counts.done} · 失败 ${counts.error}`
+    : `已完成 ${completed}/${total} 个 · 成功 ${counts.done} · 失败 ${counts.error}`;
+  const details = [];
+  if (working) details.push(`当前文件：${state.files[workingIndex].name}`);
+  if (counts.canceled) details.push(`已取消 ${counts.canceled} 个`);
+  details.push("文件仅在本机处理");
+  setProgress(percent, label, details.join(" · "), false);
+}
+
+function buildConversionRequest(mode) {
   const params = new URLSearchParams({ task: mode });
   let note = "";
   if (mode === "pdf_extract") {
     const pages = $("pages").value.trim();
     if (!pages) {
-      showError("请输入要抽取的页码，例如 1-3,5。");
-      return;
+      return { params, note, error: "请输入要抽取的页码，例如 1-3,5。" };
     }
     params.set("pages", pages);
+    note = `第 ${pages} 页`;
   }
   if (mode === "pdf2img") {
     const pages = $("pages").value.trim();
@@ -689,9 +1073,46 @@ async function convert() {
     params.set("format", format);
     note = `${dpi} DPI · ${format === "png" ? "PNG 无损" : "JPG"} · ${pages ? `第 ${pages} 页` : "全部页面"}`;
   }
+  return { params, note, error: "" };
+}
+
+async function convertBatch(retry, request = null) {
+  const mode = state.mode;
+  const files = [...state.files];
+  if (!isBatchMode(mode) || files.length < 2) return;
+  if (!checkBatchSize(files)) return;
+  const conversion = request || buildConversionRequest(mode);
+  if (conversion.error) {
+    showError(conversion.error);
+    return;
+  }
+  ensureFileStates();
+
+  if (!retry) {
+    resetFileStates();
+    state.batchEntryId = null;
+  } else {
+    state.fileStates.forEach((item) => {
+      if (item.status !== "done") {
+        item.status = "idle";
+        item.progress = 0;
+        item.error = "";
+        item.blob = null;
+      }
+    });
+  }
+
+  const targets = [];
+  state.files.forEach((file, index) => {
+    const item = state.fileStates[index];
+    if (!retry || item.status !== "done") targets.push({ file, index });
+  });
+  if (!targets.length) return;
 
   state.converting = true;
-  state.fileStatus = "working";
+  state.cancelRequested = false;
+  state.fileStatus = "idle";
+  state.fileError = "";
   state.currentEntryId = null;
   state.activeEntryId = null;
   const job = ++state.jobToken;
@@ -699,78 +1120,167 @@ async function convert() {
   renderHistory();
   showWorking();
   setConvertLoading(true);
+  setCancelState(false);
+  renderFiles();
+  refreshButtons();
+  const started = performance.now();
+  const phases = progressPhases(mode);
+  const params = conversion.params;
+  let canceled = false;
+  let unexpected = "";
+  let entry = null;
+
+  try {
+    for (const target of targets) {
+      if (job !== state.jobToken) return;
+      if (state.cancelRequested) {
+        canceled = true;
+        break;
+      }
+      const item = state.fileStates[target.index];
+      item.status = "working";
+      item.progress = 0;
+      item.error = "";
+      renderFiles();
+      updateBatchProgress();
+      try {
+        const blob = await requestConversion([target.file], params, phases, job, (percent) => {
+          if (job !== state.jobToken) return;
+          const current = state.fileStates[target.index];
+          if (!current || current.status !== "working") return;
+          current.progress = Math.max(0, Math.min(100, Math.round(percent)));
+          updateRowProgress(target.index, current.progress);
+          updateBatchProgress();
+        });
+        if (job !== state.jobToken) return;
+        item.status = "done";
+        item.progress = 100;
+        item.error = "";
+        item.blob = blob;
+      } catch (err) {
+        if (job !== state.jobToken) return;
+        if (err && err.canceled) {
+          item.status = "canceled";
+          item.progress = 0;
+          item.error = "";
+          canceled = true;
+        } else {
+          item.status = "error";
+          item.progress = 0;
+          item.error = err?.message || String(err);
+        }
+      }
+      renderFiles();
+      updateBatchProgress();
+      if (canceled) break;
+      if (state.cancelRequested) {
+        canceled = true;
+        break;
+      }
+    }
+
+    if (job !== state.jobToken) return;
+    if (canceled) {
+      for (const target of targets) {
+        const item = state.fileStates[target.index];
+        if (item && item.status === "idle") {
+          item.status = "canceled";
+          item.progress = 0;
+          item.error = "";
+        }
+      }
+      renderFiles();
+      updateBatchProgress();
+    }
+    const successes = successfulItems();
+    if (successes.length) {
+      setCancelVisible(false);
+      setProgress(100, "正在打包 ZIP…", `正在写入 ${successes.length} 个转换结果`, false);
+      entry = await publishBatchZip(mode, started, job, conversion.note);
+      if (job !== state.jobToken) return;
+    }
+  } catch (err) {
+    if (job !== state.jobToken) return;
+    unexpected = err?.message || String(err);
+  } finally {
+    if (job === state.jobToken) {
+      stopProgress();
+      state.cancelRequested = false;
+      state.converting = false;
+      setConvertLoading(false);
+      setCancelState(false);
+      renderFiles();
+      refreshButtons();
+    }
+  }
+
+  if (job !== state.jobToken) return;
+  const successCount = successfulItems().length;
+  const failedCount = state.fileStates.filter((item) => item.status === "error").length;
+  if (entry) {
+    clearStatus();
+    openEntry(entry);
+    if (canceled) {
+      showToast(`已取消，已打包 ${successCount} 个成功结果`);
+    } else if (failedCount) {
+      showToast(`批量转换完成：成功 ${successCount} 个，失败 ${failedCount} 个`);
+    } else {
+      showToast(`批量转换完成：共 ${successCount} 个文件`);
+    }
+  } else if (canceled) {
+    showError("转换已取消，没有可下载的成功结果。");
+  } else if (unexpected) {
+    showError(`批量转换失败：${unexpected}`);
+  } else {
+    const failures = state.fileStates.filter((item) => item.status === "error");
+    const firstError = failures.find((item) => item.error)?.error;
+    showError(`转换失败：${failures.length || state.files.length} 个文件未能转换${firstError ? `\n首个错误：${firstError}` : ""}`);
+  }
+}
+
+async function convert() {
+  if (!state.files.length || state.converting) return;
+  clearStatus();
+  const mode = state.mode;
+  const files = [...state.files];
+  if (mode === "pdf_merge" && files.length < 2) {
+    showError("PDF 合并至少需要 2 个文件。");
+    return;
+  }
+  if (!checkBatchSize(files)) return;
+  state.fileError = "";
+  const request = buildConversionRequest(mode);
+  if (request.error) {
+    showError(request.error);
+    return;
+  }
+  if (isBatchMode(mode) && files.length > 1) {
+    await convertBatch(false, request);
+    return;
+  }
+  const params = request.params;
+  const note = request.note;
+
+  state.converting = true;
+  state.cancelRequested = false;
+  state.fileStatus = "working";
+  state.fileError = "";
+  state.currentEntryId = null;
+  state.activeEntryId = null;
+  const job = ++state.jobToken;
+  resetPreview();
+  renderHistory();
+  showWorking();
+  setConvertLoading(true);
+  setCancelState(false);
   renderFiles();
   refreshButtons();
   const started = performance.now();
   const phases = progressPhases(mode);
 
   try {
-    const payload = await buildPayload(files);
-    if (job !== state.jobToken) return;
-    const blob = await new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      state.xhr = xhr;
-      xhr.open("POST", `/api/convert?${params.toString()}`);
-      xhr.responseType = "blob";
-      xhr.setRequestHeader("Content-Type", "application/octet-stream");
-      let phaseStart = 0;
-      let converting = false;
-      let settled = false;
-      const startConversionPhase = () => {
-        if (converting || settled) return;
-        converting = true;
-        if (job !== state.jobToken) return;
-        phaseStart = performance.now();
-        setProgress(28, phases[0], "文件已上传，正在本机转换");
-        stopProgress();
-        state.progressTimer = setInterval(() => {
-          if (job !== state.jobToken) return;
-          const elapsed = performance.now() - phaseStart;
-          const percent = 28 + 66 * (1 - Math.exp(-elapsed / 5000));
-          const idx = Math.min(phases.length - 1, Math.floor(elapsed / 3000));
-          setProgress(Math.min(94, percent), phases[idx], "请稍候，文件仅在本机处理");
-        }, 160);
-      };
-      xhr.upload.onprogress = (event) => {
-        if (settled || job !== state.jobToken || !event.lengthComputable) return;
-        const percent = 2 + 24 * (event.loaded / event.total);
-        setProgress(percent, "正在上传文件…", `已上传 ${Math.round((event.loaded / event.total) * 100)}%`);
-      };
-      xhr.upload.onload = startConversionPhase;
-      xhr.onload = () => {
-        if (job !== state.jobToken) return;
-        settled = true;
-        stopProgress();
-        if (state.xhr === xhr) state.xhr = null;
-        if (xhr.status >= 200 && xhr.status < 300) {
-          setProgress(100, "转换完成", "正在准备预览与下载");
-          resolve(xhr.response);
-        } else {
-          const failed = xhr.response;
-          const fallback = new Error(`服务器返回 ${xhr.status}`);
-          if (failed && typeof failed.text === "function") {
-            failed.text().then(
-              (text) => reject(text ? new Error(text) : fallback),
-              () => reject(fallback)
-            );
-          } else {
-            reject(fallback);
-          }
-        }
-      };
-      xhr.onerror = () => {
-        settled = true;
-        stopProgress();
-        if (state.xhr === xhr) state.xhr = null;
-        reject(new Error("无法连接到本地服务"));
-      };
-      xhr.onabort = () => {
-        settled = true;
-        stopProgress();
-        if (state.xhr === xhr) state.xhr = null;
-        reject(new Error("转换已取消"));
-      };
-      xhr.send(payload);
+    const blob = await requestConversion(files, params, phases, job, (percent, label, detail) => {
+      setProgress(percent, label, detail);
     });
     if (job !== state.jobToken) return;
     const duration = (performance.now() - started) / 1000;
@@ -786,6 +1296,7 @@ async function convert() {
       note,
     });
     state.fileStatus = "done";
+    state.fileError = "";
     state.currentEntryId = entry.id;
     await new Promise((resolve) => setTimeout(resolve, 320));
     if (job !== state.jobToken) return;
@@ -798,13 +1309,23 @@ async function convert() {
   } catch (err) {
     if (job !== state.jobToken) return;
     stopProgress();
-    state.fileStatus = "error";
-    showError(`转换失败：${err.message || err}`);
+    if (err && err.canceled) {
+      state.fileStatus = "canceled";
+      state.fileError = "";
+      clearStatus();
+      showToast("已取消转换");
+    } else {
+      state.fileStatus = "error";
+      state.fileError = err?.message || String(err);
+      showError(`转换失败：${err.message || err}`);
+    }
   } finally {
     if (job === state.jobToken) {
       stopProgress();
+      state.cancelRequested = false;
       state.converting = false;
       setConvertLoading(false);
+      setCancelState(false);
       renderFiles();
       refreshButtons();
     }
@@ -1095,9 +1616,12 @@ function showDownloadOnly(entry, kind) {
   setTileKind($("result-badge"), kind);
   $("result-name").textContent = entry.name;
   $("result-name").title = entry.name;
-  const suffix = entry.mode === "pdf2img"
-    ? `${entry.note || "高清图片"} · ZIP 打包，解压后查看原图`
-    : "该格式不支持浏览器内预览，请下载后查看";
+  let suffix = "该格式不支持浏览器内预览，请下载后查看";
+  if (entry.note && entry.note.startsWith("批量转换")) {
+    suffix = `${entry.note} · ZIP 打包，解压后查看`;
+  } else if (entry.mode === "pdf2img") {
+    suffix = `${entry.note || "高清图片"} · ZIP 打包，解压后查看原图`;
+  }
   $("result-sub").textContent = `${MODES[entry.mode]?.title || entry.mode} · ${formatSize(entry.size)} · ${formatClock(entry.createdAt)} · ${suffix}`;
   const link = $("result-download");
   link.href = entry.url;
@@ -1257,11 +1781,30 @@ document.querySelectorAll("[data-mode]").forEach((btn) => {
 });
 
 $("convert-btn").addEventListener("click", convert);
+$("cancel-btn").addEventListener("click", () => {
+  if (!state.converting) return;
+  state.cancelRequested = true;
+  setCancelState(true);
+  if (state.xhr) {
+    const xhr = state.xhr;
+    state.xhr = null;
+    xhr.abort();
+  }
+});
+$("retry-btn").addEventListener("click", () => {
+  if (state.converting) return;
+  clearStatus();
+  convertBatch(true);
+});
 $("clear-btn").addEventListener("click", () => {
   if (state.converting) return;
   state.files = [];
+  state.fileStates = [];
   state.fileStatus = "idle";
+  state.fileError = "";
   state.currentEntryId = null;
+  state.batchEntryId = null;
+  state.cancelRequested = false;
   clearStatus();
   renderFiles();
   refreshButtons();

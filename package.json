@@ -1,6 +1,6 @@
 {
   "name": "docconv-desktop",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "description": "docconv 本地文档格式转换工具（Tauri 桌面端）",
   "scripts": {

@@ -184,8 +184,8 @@ pub fn pdf_to_images(data: &[u8], options: &PdfImageOptions) -> Result<Vec<PdfPa
             page_number: page_index + 1,
             width_px,
             height_px,
-            width_pt: width_pt as f32,
-            height_pt: height_pt as f32,
+            width_pt,
+            height_pt,
             format: options.format,
             bytes: encoded,
         });

@@ -34,9 +34,21 @@ pub fn docx_to_pdf(path: &Path) -> Result<Vec<u8>> {
     flow_to_pdf(&docx.doc, &docx.assets)
 }
 
+/// Word 字节 → PDF（Web 服务与管线使用，不落临时文件）。
+pub fn docx_bytes_to_pdf(data: Vec<u8>) -> Result<Vec<u8>> {
+    let docx = crate::docx::parse_bytes(data)?;
+    flow_to_pdf(&docx.doc, &docx.assets)
+}
+
 /// Word → Typst 标记（排查排版问题时用）。
 pub fn docx_to_markup(path: &Path) -> Result<String> {
     let docx = crate::docx::parse(path)?;
+    Ok(flow_to_markup(&docx.doc, &docx.assets))
+}
+
+/// Word 字节 → Typst 标记。
+pub fn docx_bytes_to_markup(data: Vec<u8>) -> Result<String> {
+    let docx = crate::docx::parse_bytes(data)?;
     Ok(flow_to_markup(&docx.doc, &docx.assets))
 }
 
@@ -46,9 +58,21 @@ pub fn xlsx_to_pdf(path: &Path) -> Result<Vec<u8>> {
     flows_to_pdf(&xlsx.sheets, &xlsx.assets)
 }
 
+/// Excel 字节 → PDF。
+pub fn xlsx_bytes_to_pdf(data: Vec<u8>) -> Result<Vec<u8>> {
+    let xlsx = crate::xlsx::parse_bytes(data)?;
+    flows_to_pdf(&xlsx.sheets, &xlsx.assets)
+}
+
 /// Excel → Typst 标记。
 pub fn xlsx_to_markup(path: &Path) -> Result<String> {
     let xlsx = crate::xlsx::parse(path)?;
+    Ok(flows_to_markup(&xlsx.sheets, &xlsx.assets))
+}
+
+/// Excel 字节 → Typst 标记。
+pub fn xlsx_bytes_to_markup(data: Vec<u8>) -> Result<String> {
+    let xlsx = crate::xlsx::parse_bytes(data)?;
     Ok(flows_to_markup(&xlsx.sheets, &xlsx.assets))
 }
 
@@ -59,9 +83,22 @@ pub fn pptx_to_pdf(path: &Path) -> Result<Vec<u8>> {
     compile_to_pdf(&markup, to_render_assets(&pptx.assets))
 }
 
+/// PowerPoint 字节 → PDF。
+pub fn pptx_bytes_to_pdf(data: Vec<u8>) -> Result<Vec<u8>> {
+    let pptx = crate::pptx::parse_bytes(data)?;
+    let markup = slide_to_markup(&pptx.doc, &pptx.assets);
+    compile_to_pdf(&markup, to_render_assets(&pptx.assets))
+}
+
 /// PowerPoint → Typst 标记。
 pub fn pptx_to_markup(path: &Path) -> Result<String> {
     let pptx = crate::pptx::parse(path)?;
+    Ok(slide_to_markup(&pptx.doc, &pptx.assets))
+}
+
+/// PowerPoint 字节 → Typst 标记。
+pub fn pptx_bytes_to_markup(data: Vec<u8>) -> Result<String> {
+    let pptx = crate::pptx::parse_bytes(data)?;
     Ok(slide_to_markup(&pptx.doc, &pptx.assets))
 }
 

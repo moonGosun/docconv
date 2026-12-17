@@ -7,3 +7,4 @@ description = "docconv 命令行（开发验证用）"
 
 [dependencies]
 docconv-core = { path = "../docconv-core" }
+serde_json = "1"

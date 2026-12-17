@@ -46,6 +46,7 @@ struct TableLayout {
     rows: Vec<BandLayout>,
 }
 
+#[allow(clippy::needless_range_loop)]
 fn detect_hlines(gray: &GrayImage) -> Vec<HLine> {
     let (w, h) = gray.dimensions();
     let data = gray.as_raw();
@@ -233,6 +234,7 @@ fn cluster_positions(values: &[f32], tolerance: f32) -> Vec<f32> {
     out
 }
 
+#[allow(clippy::needless_range_loop)]
 fn detect_tables(gray: &GrayImage) -> Vec<TableLayout> {
     let (w, _h) = gray.dimensions();
     let hlines = detect_hlines(gray);
@@ -419,7 +421,7 @@ fn body_font_size(pages: &[OcrPageResult]) -> f32 {
             }
             if visual_units(&b.text) >= 2.5 {
                 let est = estimate_font_size(&b.text, b.width);
-                if est >= 7.0 && est <= 24.0 {
+                if (7.0..=24.0).contains(&est) {
                     values.push(est);
                 }
             }
@@ -457,6 +459,7 @@ fn join_lines(a: &str, b: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cell_paragraph(
     text_boxes: &[&OcrBox],
     cell_x0_px: f32,
@@ -550,6 +553,7 @@ fn cell_paragraph(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_table_block(
     table: &TableLayout,
     boxes: &[OcrBox],

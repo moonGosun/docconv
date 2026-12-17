@@ -176,6 +176,7 @@ fn best_page_image(doc: &Document, page_id: ObjectId) -> Result<Option<(Stream, 
     Ok(best)
 }
 
+#[allow(clippy::chunks_exact_to_as_chunks)]
 fn decode_image_stream(stream: &Stream) -> Result<Vec<u8>> {
     let filters: Vec<Vec<u8>> = match stream.dict.get(b"Filter") {
         Ok(Object::Name(name)) => vec![name.clone()],

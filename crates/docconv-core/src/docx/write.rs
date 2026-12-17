@@ -141,7 +141,7 @@ pub fn scanned_pdf_to_docx(
     text_flow: Option<&FlowDoc>,
 ) -> Result<Vec<u8>> {
     let page = text_flow
-        .map(|flow| flow.page.clone())
+        .map(|flow| flow.page)
         .unwrap_or_else(PageSetup::a4);
     let mut document = Document::new()
         .page_size(PageSize::new().size(

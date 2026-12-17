@@ -64,7 +64,8 @@ pub fn recognize_pdf(data: &[u8]) -> Result<Vec<OcrPageResult>> {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
-    let dir = tempfile::tempdir().map_err(|err| Error::Pdf(format!("创建临时目录失败：{err}")))?;
+    let dir = crate::workdir::WorkDir::new("ocr")
+        .map_err(|err| Error::Pdf(format!("创建临时目录失败：{err}")))?;
     let input = dir.path().join("input.pdf");
     fs::write(&input, data)?;
     let out_dir = dir.path().join("out");
@@ -72,19 +73,74 @@ pub fn recognize_pdf(data: &[u8]) -> Result<Vec<OcrPageResult>> {
     fs::write(&helper, OCR_BIN)?;
     fs::set_permissions(&helper, fs::Permissions::from_mode(0o755))?;
 
-    let output = Command::new(&helper)
+    // OCR 助手会把整页图片以 base64 写到 stdout，必须并发读取管道，
+    // 否则管道写满后子进程会阻塞；同时限制最长运行时间，避免损坏的 PDF 拖死服务。
+    let timeout = std::env::var("DOCCONV_OCR_TIMEOUT_SECS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .unwrap_or(180);
+    let mut child = Command::new(&helper)
         .arg(&input)
         .arg(&out_dir)
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|err| Error::Pdf(format!("无法启动本地 OCR 引擎：{err}")))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| Error::Pdf("无法读取 OCR 输出".into()))?;
+    let mut stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| Error::Pdf("无法读取 OCR 错误输出".into()))?;
+    let stdout_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stdout_pipe, &mut buf);
+        buf
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stderr_pipe, &mut buf);
+        buf
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
+                    return Err(Error::Pdf(format!(
+                        "本地 OCR 识别超时（超过 {timeout} 秒），已终止"
+                    )));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(Error::Pdf(format!("等待本地 OCR 引擎失败：{err}")));
+            }
+        }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr);
         return Err(Error::Pdf(format!(
             "本地 OCR 识别失败：{}",
             stderr.trim().chars().take(300).collect::<String>()
         )));
     }
-    let parsed: OcrOutput = serde_json::from_slice(&output.stdout)
+    let parsed: OcrOutput = serde_json::from_slice(&stdout)
         .map_err(|err| Error::Pdf(format!("解析 OCR 结果失败：{err}")))?;
 
     let mut pages = Vec::with_capacity(parsed.pages.len());

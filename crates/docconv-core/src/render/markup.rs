@@ -1169,6 +1169,7 @@ mod tests {
     }
 }
 
+#[allow(clippy::items_after_test_module)]
 fn split_page_breaks(inlines: &[Inline]) -> Vec<Vec<Inline>> {
     let mut segments: Vec<Vec<Inline>> = vec![Vec::new()];
     for inline in inlines {

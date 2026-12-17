@@ -3,19 +3,24 @@
 //! 真正的识别逻辑在 `ocr_vision.swift`（由 build.rs 编译进二进制）；
 //! 其他平台没有内置 OCR 时退回 `raster` 的整页图片嵌入。
 
+#[cfg(docconv_ocr_swift)]
 use serde::Deserialize;
 
 use crate::error::{Error, Result};
-use crate::pdf::raster::{normalize_image_png, ScannedImagePage, MAX_PAGE_IMAGE_DIM};
+use crate::pdf::raster::ScannedImagePage;
+#[cfg(docconv_ocr_swift)]
+use crate::pdf::raster::{normalize_image_png, MAX_PAGE_IMAGE_DIM};
 
 #[cfg(docconv_ocr_swift)]
 const OCR_BIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/docconv-ocr"));
 
+#[cfg(docconv_ocr_swift)]
 #[derive(Deserialize)]
 struct OcrOutput {
     pages: Vec<OcrPageRaw>,
 }
 
+#[cfg(docconv_ocr_swift)]
 #[derive(Deserialize)]
 struct OcrPageRaw {
     width: f32,
@@ -25,6 +30,7 @@ struct OcrPageRaw {
     lines: Vec<OcrLine>,
 }
 
+#[cfg(docconv_ocr_swift)]
 #[derive(Deserialize)]
 struct OcrLine {
     text: String,

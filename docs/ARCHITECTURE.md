@@ -45,12 +45,12 @@ docconv 是一个**离线 / 本地优先**的文档格式转换工具：同一�
 | `pdf` | docx / xlsx / pptx / typ | — | `<stem>.pdf` |
 | `typ` | docx / xlsx / pptx | — | `<stem>.typ` |
 | `docx` | pdf | `layout=visual\|editable` | `<stem>.docx` |
-| `png` | pdf / docx / xlsx / pptx / typ | `pages` `dpi` `quality` | `<stem>-images.zip` |
-| `jpg` | pdf / docx / xlsx / pptx / typ | `pages` `dpi` `quality` | `<stem>-images.zip` |
+| `png` | pdf / docx / xlsx / pptx / typ | `pages` `dpi` `quality` | 多页：`<stem>-images.zip`；单页：`<stem>-page-<页码>.png`（`image/png`） |
+| `jpg` | pdf / docx / xlsx / pptx / typ | `pages` `dpi` `quality` | 多页：`<stem>-images.zip`；单页：`<stem>-page-<页码>.jpg`（`image/jpeg`） |
 | `extract` | pdf | `pages`（必填） | `<stem>-pages.pdf` |
 | `merge` | ≥2 个 pdf | — | `merged.pdf` |
 
-- 多步链路在管线内部复用：例如 Office / Typst → PNG 会先由 Typst 排版成 PDF，再交给 `pdf::images` 用 hayro 光栅化并打包 ZIP。
+- 多步链路在管线内部复用：例如 Office / Typst → PNG 会先由 Typst 排版成 PDF，再交给 `pdf::images` 用 hayro 光栅化：单页直接返回图片字节与对应 MIME，多页打包为 ZIP。
 - `available_routes(exts, count)` 求所有文件共同可用的目标，供 UI 自动禁用不可用路线。
 - `capabilities_json()` 输出格式、路线、选项、OCR 状态与能力版本，供 `/api/capabilities` 与未来 CLI 复用。
 - 字节级入口在 `convert.rs`：`*_bytes_to_pdf` / `*_bytes_to_markup` / `pdf_bytes_to_docx` / `pdf_bytes_to_visual_docx`，避免服务端反复落盘。

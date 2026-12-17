@@ -193,16 +193,15 @@ pub fn pdf_to_images(data: &[u8], options: &PdfImageOptions) -> Result<Vec<PdfPa
     Ok(out)
 }
 
-/// 把 PDF 页面渲染成图片并打包为 ZIP（无额外压缩，图片本身已压缩）。
-pub fn pdf_to_images_zip(data: &[u8], options: &PdfImageOptions, stem: &str) -> Result<Vec<u8>> {
-    let images = pdf_to_images(data, options)?;
+/// 把已渲染的页面图片打包为 ZIP（无额外压缩，图片本身已压缩）。
+pub fn images_to_zip(images: &[PdfPageImage], stem: &str) -> Result<Vec<u8>> {
     let stem = sanitize_stem(stem);
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     let file_options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    for (index, image) in images.iter().enumerate() {
+    for image in images {
         let name = format!(
             "{stem}-page-{:0>3}.{}",
-            index + 1,
+            image.page_number,
             image.format.extension()
         );
         writer
@@ -216,6 +215,12 @@ pub fn pdf_to_images_zip(data: &[u8], options: &PdfImageOptions, stem: &str) -> 
         .finish()
         .map_err(|err| Error::Other(format!("生成 ZIP 失败：{err}")))?;
     Ok(cursor.into_inner())
+}
+
+/// 把 PDF 页面渲染成图片并打包为 ZIP（无额外压缩，图片本身已压缩）。
+pub fn pdf_to_images_zip(data: &[u8], options: &PdfImageOptions, stem: &str) -> Result<Vec<u8>> {
+    let images = pdf_to_images(data, options)?;
+    images_to_zip(&images, stem)
 }
 
 fn sanitize_stem(stem: &str) -> String {

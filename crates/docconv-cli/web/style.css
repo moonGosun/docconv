@@ -75,17 +75,20 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }
-html { scroll-behavior: smooth; }
+/* Paint the canvas from the root element. In WKWebView a transitioning body
+   background can leave the strip below the body box stuck on the old theme. */
+html { scroll-behavior: smooth; background: var(--bg); }
 body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   color: var(--text);
   font-size: 14px;
   line-height: 1.5;
-  background: var(--bg);
+  background: transparent;
+  min-height: 100vh;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow-x: hidden;
-  transition: background 0.3s ease, color 0.3s ease;
+  transition: color 0.3s ease;
 }
 body::before {
   content: "";
@@ -423,6 +426,8 @@ button:disabled { cursor: not-allowed; }
 .type-tile[data-kind="xlsx"] { background: linear-gradient(140deg, #30c896, #0c9168); }
 .type-tile[data-kind="pptx"] { background: linear-gradient(140deg, #ffab5c, #e87a1a); }
 .type-tile[data-kind="typ"] { background: linear-gradient(140deg, #a78bfa, #7553ef); }
+.type-tile[data-kind="png"] { background: linear-gradient(140deg, #34d3a0, #0d9f74); }
+.type-tile[data-kind="jpg"] { background: linear-gradient(140deg, #ffc45c, #ee8d20); }
 .type-tile[data-kind="zip"] { background: linear-gradient(140deg, #fbbf4c, #dd8a1c); }
 .type-tile[data-kind="other"] { background: linear-gradient(140deg, #9aa1bd, #6c7394); }
 .type-tile.big { width: 56px; height: 56px; border-radius: 16px; font-size: 13px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 10px 22px rgba(43, 48, 102, 0.2); }
@@ -802,6 +807,7 @@ button:disabled { cursor: not-allowed; }
   background: var(--line); color: var(--text-2);
 }
 .foot-right { margin-left: auto; letter-spacing: 0.04em; }
+body.is-desktop .foot-cli { display: none; }
 
 /* ---------- global drop overlay ---------- */
 .drop-overlay {
@@ -936,6 +942,7 @@ body.dragging-files .drop-overlay-card { transform: scale(1); }
 .code-stat { font-size: 11px; color: var(--muted); padding: 0 6px; }
 .preview-stage {
   flex: 1; min-height: 0; overflow: auto;
+  scrollbar-gutter: stable;
   padding: 26px 24px 36px;
   display: flex; justify-content: center; align-items: flex-start;
   background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
@@ -1116,6 +1123,51 @@ body.dragging-files .drop-overlay-card { transform: scale(1); }
   .status { font-size: 12px; }
   .page-chips { width: 100%; }
 }
+
+/* Short desktop windows: tighten the hero and option panels so every target
+   and conversion option stays above the fold at the default window size. */
+@media (min-width: 1181px) and (max-height: 1240px) {
+  .layout { padding-top: 16px; padding-bottom: 8px; }
+  .hero { padding-top: 0; }
+  .eyebrow { padding: 5px 12px; }
+  .hero h1 { margin-top: 10px; font-size: clamp(34px, 3.45vw, 48px); line-height: 1.08; }
+  .hero-sub { margin-top: 8px; font-size: 13px; line-height: 1.55; }
+  .dropzone { margin-top: 16px; padding: 14px 28px; gap: 10px; width: min(100%, 720px); }
+  .dz-orbit { width: 100px; height: 100px; }
+  .orbit-ring.r1 { inset: 12px; }
+  .dz-emblem { width: 54px; height: 54px; border-radius: 17px; }
+  .dz-emblem .icon { width: 24px; height: 24px; }
+  .fmt-chip { padding: 3px 6px; font-size: 9px; }
+  .f-pdf { top: 2px; left: -10px; }
+  .f-docx { top: 0; right: -12px; }
+  .f-xlsx { bottom: 16px; right: -18px; }
+  .f-pptx { bottom: 6px; left: -16px; }
+  .f-typ { top: 42px; left: -28px; }
+  .dz-text { gap: 2px; }
+  .dz-text strong { font-size: 17px; }
+  .dz-text span { font-size: 12px; }
+  .dz-meta { font-size: 10px; }
+  .quick-start { margin-top: 16px; }
+  .section-heading { margin-bottom: 8px; }
+  .preset-grid { gap: 8px; }
+  .preset-card { min-height: 0; padding: 10px 12px 9px; gap: 4px; border-radius: 15px; }
+  .preset-icon { width: 30px; height: 30px; border-radius: 9px; }
+  .preset-icon .icon { width: 15px; height: 15px; }
+  .preset-copy strong { font-size: 12.5px; }
+  .preset-copy small { margin-top: 1px; font-size: 10px; line-height: 1.4; }
+  .preset-from { font-size: 9px; }
+  .preset-go { top: 8px; right: 8px; width: 22px; height: 22px; }
+  .hero-foot { margin-top: 10px; }
+  .page-foot { padding-top: 2px; padding-bottom: 8px; }
+  .panel { padding: 14px 18px; margin-bottom: 10px; border-radius: 20px; }
+  .wb-head { margin-bottom: 12px; }
+  .panel-head { margin-bottom: 8px; }
+  .file-list { max-height: 120px; overscroll-behavior: contain; }
+  .file-list .file-row { flex: 0 0 auto; }
+  .route-detail { margin-top: 8px; padding: 8px 12px; }
+  .route-card { padding: 8px 6px 7px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;
@@ -1124,5 +1176,3 @@ body.dragging-files .drop-overlay-card { transform: scale(1); }
     scroll-behavior: auto !important;
   }
 }
-
-

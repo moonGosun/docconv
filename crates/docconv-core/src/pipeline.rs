@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::convert;
 use crate::error::{Error, Result};
-use crate::pdf::images::{PdfImageFormat, PdfImageOptions};
+use crate::pdf::images::{PdfImageFormat, PdfImageOptions, images_to_zip, pdf_to_images};
 
 /// 单次请求允许的最大文件总大小（字节）。
 pub const MAX_UPLOAD_BYTES: u64 = 300 * 1024 * 1024;
@@ -123,8 +123,8 @@ pub const ROUTES: &[RouteSpec] = &[
         from: &["pdf", "docx", "xlsx", "pptx", "typ"],
         label: "PNG",
         title: "导出 PNG 图片",
-        desc: "每页渲染为高清无损 PNG，多页自动打包为 ZIP。",
-        steps: &["解析内容", "渲染页面", "打包 ZIP"],
+        desc: "每页渲染为高清无损 PNG，单页直接输出图片，多页自动打包为 ZIP。",
+        steps: &["解析内容", "渲染页面", "单页输出图片 / 多页打包 ZIP"],
         options: &["pages", "dpi", "quality"],
         min_files: 1,
     },
@@ -133,8 +133,8 @@ pub const ROUTES: &[RouteSpec] = &[
         from: &["pdf", "docx", "xlsx", "pptx", "typ"],
         label: "JPG",
         title: "导出 JPG 图片",
-        desc: "每页渲染为高清 JPG，体积更小，多页自动打包为 ZIP。",
-        steps: &["解析内容", "渲染页面", "打包 ZIP"],
+        desc: "每页渲染为高清 JPG，体积更小，单页直接输出图片，多页自动打包为 ZIP。",
+        steps: &["解析内容", "渲染页面", "单页输出图片 / 多页打包 ZIP"],
         options: &["pages", "dpi", "quality"],
         min_files: 1,
     },
@@ -274,12 +274,28 @@ pub fn convert_bytes(
                     .clone()
                     .filter(|spec| !spec.trim().is_empty()),
             };
-            let bytes = crate::pdf::images::pdf_to_images_zip(&pdf, &image_options, &stem)?;
-            Ok(Output {
-                bytes,
-                filename: format!("{stem}-images.zip"),
-                content_type: "application/zip",
-            })
+            let images = pdf_to_images(&pdf, &image_options)?;
+            if images.len() == 1 {
+                let image = &images[0];
+                let extension = format.extension();
+                Ok(Output {
+                    bytes: image.bytes.clone(),
+                    filename: format!(
+                        "{stem}-page-{:0>3}.{extension}",
+                        image.page_number
+                    ),
+                    content_type: match format {
+                        PdfImageFormat::Png => "image/png",
+                        PdfImageFormat::Jpeg => "image/jpeg",
+                    },
+                })
+            } else {
+                Ok(Output {
+                    bytes: images_to_zip(&images, &stem)?,
+                    filename: format!("{stem}-images.zip"),
+                    content_type: "application/zip",
+                })
+            }
         }
         "extract" => {
             let pages = options
@@ -454,8 +470,45 @@ mod tests {
             ..ConvertOptions::default()
         };
         let png = convert_bytes("sample.docx", &data, "png", &options).expect("docx → png");
-        assert_eq!(png.filename, "sample-images.zip");
-        assert!(png.bytes.starts_with(b"PK"), "应输出 ZIP 压缩包");
+        assert_eq!(png.filename, "sample-page-001.png");
+        assert_eq!(png.content_type, "image/png");
+        assert!(
+            png.bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "单页应直接输出 PNG"
+        );
+    }
+
+    #[test]
+    fn image_route_returns_single_image_or_multi_page_zip() {
+        let docx = fixture("sample.docx");
+        let options = ConvertOptions {
+            dpi: 72.0,
+            ..ConvertOptions::default()
+        };
+        let jpg = convert_bytes("sample.docx", &docx, "jpg", &options).expect("docx → jpg");
+        assert_eq!(jpg.filename, "sample-page-001.jpg");
+        assert_eq!(jpg.content_type, "image/jpeg");
+        assert!(jpg.bytes.starts_with(&[0xFF, 0xD8]), "单页应直接输出 JPEG");
+
+        let pptx = fixture("sample.pptx");
+        let multi = convert_bytes("sample.pptx", &pptx, "png", &options).expect("pptx → png");
+        assert_eq!(multi.filename, "sample-images.zip");
+        assert_eq!(multi.content_type, "application/zip");
+        assert!(multi.bytes.starts_with(b"PK"), "多页应输出 ZIP 压缩包");
+
+        let page2 = convert_bytes(
+            "sample.pptx",
+            &pptx,
+            "png",
+            &ConvertOptions {
+                pages: Some("2".into()),
+                ..options
+            },
+        )
+        .expect("pptx 第 2 页 → png");
+        assert_eq!(page2.filename, "sample-page-002.png");
+        assert_eq!(page2.content_type, "image/png");
+        assert!(page2.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 
     #[test]

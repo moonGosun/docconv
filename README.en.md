@@ -6,6 +6,16 @@ An offline, local-first document conversion toolkit written in Rust. Convert **D
 
 The same Rust core powers the CLI, the embedded local web UI and the Tauri 2 desktop app. Files never leave your machine.
 
+## Screenshots
+
+![docconv desktop home in the light theme](docs/screenshots/home-light.png)
+
+| Dark theme | PNG conversion workbench |
+| --- | --- |
+| ![docconv desktop home in the dark theme](docs/screenshots/home-dark.png) | ![PNG conversion workbench](docs/screenshots/workbench-png.png) |
+
+> Screenshots of the v0.2.0 desktop app (default 1440×960 window).
+
 ## Features
 
 | Command | Description |
@@ -30,7 +40,7 @@ The pipeline is driven by a capability registry (`crates/docconv-core/src/pipeli
 | `pdf` | docx / xlsx / pptx / typ | — | `<stem>.pdf` |
 | `typ` | docx / xlsx / pptx | — | `<stem>.typ` |
 | `docx` | pdf | `layout=visual\|editable` | `<stem>.docx` |
-| `png` / `jpg` | pdf / docx / xlsx / pptx / typ | `pages`, `dpi`, `quality` | `<stem>-images.zip` (or a single image) |
+| `png` / `jpg` | pdf / docx / xlsx / pptx / typ | `pages`, `dpi`, `quality` | Multiple pages: `<stem>-images.zip`; single page: `<stem>-page-<number>.png` / `.jpg` |
 | `extract` | pdf | `pages` (required) | `<stem>-pages.pdf` |
 | `merge` | ≥ 2 PDFs | — | `merged.pdf` |
 
@@ -66,7 +76,7 @@ The UI is a drop-first workbench with zero external network requests (icons are 
 - **Preview workspace** opens after conversion (and from history):
   - PDF: PDF.js canvas rendering with real thumbnails (up to 30 pages), page navigation (buttons and arrow keys), zoom 50%–200% and fit;
   - Typst: line-numbered read-only source with one-click copy;
-  - Other formats (Word/Excel/PowerPoint, image archives): a result card with size, duration, options and download.
+  - Other formats (Word/Excel/PowerPoint, single images / image archives): a result card with size, duration, options and download.
 - **History** stored in IndexedDB (`docconv-history/entries`, up to 24 entries), grouped by day, re-openable/downloadable/deletable, compatible with records written by older versions.
 - **Light/dark theme** follows the system and can be toggled manually; responsive layout with a history drawer on narrow screens; keyboard shortcuts (`⌘/Ctrl+Enter` convert, `Esc` close modal).
 

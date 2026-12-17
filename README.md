@@ -4,6 +4,16 @@
 
 基于 Rust 的离线 / 本地优先文档格式转换工具：把 **DOCX / XLSX / PPTX** 转成 **PDF** 或可继续编辑的 **Typst 源文件**，并提供 **PDF → DOCX**、**PDF → 高清图片** 与 **PDF 合并 / 抽取**。排版由 Typst 完成，不依赖 Office、LibreOffice、云端 API 或浏览器。同一套核心同时驱动命令行、本地 Web 界面与 Tauri 2 桌面端，文件不离开本机。
 
+## 界面预览
+
+![docconv 桌面端浅色首页](docs/screenshots/home-light.png)
+
+| 深色主题 | PNG 转换工作台 |
+| --- | --- |
+| ![docconv 深色首页](docs/screenshots/home-dark.png) | ![PNG 转换工作台](docs/screenshots/workbench-png.png) |
+
+> 截图来自 v0.2.0 桌面端（1440×960 默认窗口）。
+
 ## 能力一览
 
 | 命令 | 说明 |
@@ -28,7 +38,7 @@ Web 服务由 `crates/docconv-core/src/pipeline.rs` 的能力注册表驱动，`
 | `pdf` | docx / xlsx / pptx / typ | — | `<stem>.pdf` |
 | `typ` | docx / xlsx / pptx | — | `<stem>.typ` |
 | `docx` | pdf | `layout=visual\|editable` | `<stem>.docx` |
-| `png` / `jpg` | pdf / docx / xlsx / pptx / typ | `pages` `dpi` `quality` | `<stem>-images.zip`（单页时为单张图片） |
+| `png` / `jpg` | pdf / docx / xlsx / pptx / typ | `pages` `dpi` `quality` | 多页：`<stem>-images.zip`；单页：`<stem>-page-<页码>.png` / `.jpg` |
 | `extract` | pdf | `pages`（必填） | `<stem>-pages.pdf` |
 | `merge` | ≥ 2 个 PDF | — | `merged.pdf` |
 
@@ -66,7 +76,7 @@ cargo build --release
 - **预览工作区**（转换完成或点击历史记录时打开）：
   - PDF：内置 PDF.js 渲染页面与真实缩略图（最多 30 页），支持翻页（按钮与方向键）、50%–200% 缩放与适应窗口；
   - Typst：带行号的只读源码，支持一键复制；
-  - Word / Excel / PowerPoint、图片 ZIP 等不可预览格式：展示结果卡片，包含大小、用时、选项与下载按钮。
+  - Word / Excel / PowerPoint、单张图片 / 图片 ZIP 等不可预览格式：展示结果卡片，包含大小、用时、选项与下载按钮。
 - **转换历史**：保存在浏览器 IndexedDB（`docconv-history/entries`，最多 24 条），按天分组，可重新预览、下载、删除，兼容旧版本记录。
 - **外观与快捷键**：浅色 / 深色主题跟随系统并可手动切换，窄屏下历史变为抽屉；`⌘/Ctrl+Enter` 开始转换，`Esc` 关闭弹窗。
 

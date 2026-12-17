@@ -19,13 +19,13 @@ const DEFAULT_ROUTES = {
   },
   png: {
     id: "png", title: "导出 PNG 图片", label: "PNG 图片", sub: "无损 · 高清", icon: "ic-image", tone: "emerald",
-    desc: "每页渲染为高清无损 PNG，多页自动打包为 ZIP。",
-    from: ["pdf", "docx", "xlsx", "pptx", "typ"], steps: ["解析内容", "渲染页面", "打包 ZIP"], minFiles: 1,
+    desc: "每页渲染为高清无损 PNG，单页直接输出图片，多页自动打包为 ZIP。",
+    from: ["pdf", "docx", "xlsx", "pptx", "typ"], steps: ["解析内容", "渲染页面", "单页输出图片 / 多页打包 ZIP"], minFiles: 1,
   },
   jpg: {
     id: "jpg", title: "导出 JPG 图片", label: "JPG 图片", sub: "更小体积", icon: "ic-image", tone: "amber",
-    desc: "每页渲染为高清 JPG，体积更小，多页自动打包为 ZIP。",
-    from: ["pdf", "docx", "xlsx", "pptx", "typ"], steps: ["解析内容", "渲染页面", "打包 ZIP"], minFiles: 1,
+    desc: "每页渲染为高清 JPG，体积更小，单页直接输出图片，多页自动打包为 ZIP。",
+    from: ["pdf", "docx", "xlsx", "pptx", "typ"], steps: ["解析内容", "渲染页面", "单页输出图片 / 多页打包 ZIP"], minFiles: 1,
   },
   extract: {
     id: "extract", title: "抽取 PDF 页面", label: "抽取页面", sub: "导出新 PDF", icon: "ic-scissors", tone: "cyan",
@@ -40,8 +40,8 @@ const DEFAULT_ROUTES = {
 };
 
 const ALLOWED_EXTS = ["docx", "xlsx", "pptx", "pdf", "typ"];
-const EXT_LABELS = { docx: "Word 文档", xlsx: "Excel 工作簿", pptx: "PowerPoint", pdf: "PDF 文档", typ: "Typst 源码" };
-const TYPE_LABELS = { pdf: "PDF", docx: "DOC", xlsx: "XLS", pptx: "PPT", typ: "TYP", zip: "ZIP", other: "FILE" };
+const EXT_LABELS = { docx: "Word 文档", xlsx: "Excel 工作簿", pptx: "PowerPoint", pdf: "PDF 文档", typ: "Typst 源码", png: "PNG 图片", jpg: "JPG 图片" };
+const TYPE_LABELS = { pdf: "PDF", docx: "DOC", xlsx: "XLS", pptx: "PPT", typ: "TYP", png: "PNG", jpg: "JPG", zip: "ZIP", other: "FILE" };
 const MODE_LABELS = {
   pdf: "转为 PDF", typ: "转为 Typst", docx: "PDF 转 Word", png: "导出 PNG", jpg: "导出 JPG",
   extract: "抽取页面", merge: "合并 PDF",
@@ -85,6 +85,9 @@ const state = {
   preview: null,
   previewToken: 0,
   pdfjsPromise: null,
+  pdfPageCounts: new Map(),
+  pdfPagePending: new Map(),
+  pdfPageProbeToken: 0,
   modalKind: null,
   lastFocus: null,
 };
@@ -108,7 +111,24 @@ function extOf(name) {
 
 function kindOf(name) {
   const ext = extOf(name);
-  return ["pdf", "docx", "xlsx", "pptx", "typ", "zip"].includes(ext) ? ext : "other";
+  const kind = ext === "jpeg" ? "jpg" : ext;
+  return ["pdf", "docx", "xlsx", "pptx", "typ", "png", "jpg", "zip"].includes(kind) ? kind : "other";
+}
+
+function filenameFromDisposition(header) {
+  if (!header) return null;
+  const utf8 = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header);
+  if (utf8) {
+    try {
+      return decodeURIComponent(utf8[1].trim().replace(/^"|"$/g, ""));
+    } catch (err) {
+      return null;
+    }
+  }
+  const quoted = /filename\s*=\s*"([^"]+)"/i.exec(header);
+  if (quoted) return quoted[1];
+  const plain = /filename\s*=\s*([^;]+)/i.exec(header);
+  return plain ? plain[1].trim() : null;
 }
 
 function formatClock(timestamp) {
@@ -486,7 +506,13 @@ function requestConversion(files, params, phases, job, onProgress, retried = fal
           cleanup();
           if (xhr.status >= 200 && xhr.status < 300) {
             report(100, "转换完成", "正在准备结果");
-            resolve(xhr.response);
+            let filename = null;
+            try {
+              filename = filenameFromDisposition(xhr.getResponseHeader("Content-Disposition"));
+            } catch (err) {
+              filename = null;
+            }
+            resolve({ blob: xhr.response, filename });
             return;
           }
           const failed = xhr.response;
@@ -551,6 +577,7 @@ function makeFileItem(file) {
     progress: 0,
     error: "",
     blob: null,
+    outputName: null,
   };
 }
 
@@ -594,6 +621,7 @@ function addFiles(fileList) {
   state.files = next;
   resetFileResults();
   recomputeRoutes();
+  syncPdfPageCount();
   renderAll();
   if (state.files.length === 1 && !state.caps) {
     // 能力清单加载失败时也保证界面可操作
@@ -605,6 +633,7 @@ function removeFile(id) {
   state.files = state.files.filter((item) => item.id !== id);
   resetFileResults();
   recomputeRoutes();
+  syncPdfPageCount();
   renderAll();
 }
 
@@ -626,6 +655,7 @@ function clearFiles() {
   state.files = [];
   resetFileResults();
   recomputeRoutes();
+  syncPdfPageCount();
   renderAll();
 }
 
@@ -639,6 +669,7 @@ function resetFileResults() {
     item.progress = 0;
     item.error = "";
     item.blob = null;
+    item.outputName = null;
   }
   hideProgress();
   clearStatus();
@@ -758,6 +789,31 @@ function outputName(route, files) {
     case "merge": return "merged.pdf";
     default: return "output.bin";
   }
+}
+
+function appendToStem(name, suffix) {
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  return `${stem}${suffix}${ext}`;
+}
+
+function assignBatchNames(items, route) {
+  const desired = items.map((item) => item.outputName || outputName(route, [item.file]));
+  const counts = new Map();
+  for (const name of desired) {
+    const key = name.toLowerCase();
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const used = new Set();
+  return desired.map((name, index) => {
+    let candidate = name;
+    if ((counts.get(name.toLowerCase()) || 0) > 1) {
+      const sourceExt = extOf(items[index].name || "");
+      if (sourceExt) candidate = appendToStem(name, `-${sourceExt}`);
+    }
+    return uniqueZipName(candidate, used);
+  });
 }
 
 /* ---------------- rendering: presets ---------------- */
@@ -998,14 +1054,91 @@ function renderRouteDetail() {
 }
 
 /* ---------------- rendering: options ---------------- */
+function pdfFileKey(file) {
+  return JSON.stringify([file.name, file.size, file.lastModified]);
+}
+
+function singlePdfItem() {
+  if (state.files.length !== 1) return null;
+  const item = state.files[0];
+  return extOf(item.name) === "pdf" ? item : null;
+}
+
+function currentPdfPageCount() {
+  const item = singlePdfItem();
+  if (!item) return null;
+  return state.pdfPageCounts.get(pdfFileKey(item.file)) || null;
+}
+
+function probePdfPageCount(file) {
+  const key = pdfFileKey(file);
+  if (state.pdfPageCounts.has(key)) return Promise.resolve(state.pdfPageCounts.get(key));
+  if (state.pdfPagePending.has(key)) return state.pdfPagePending.get(key);
+  const task = Promise.resolve().then(async () => {
+    let pdfDoc = null;
+    try {
+      const pdfjsLib = await loadPdfJs();
+      const data = new Uint8Array(await file.arrayBuffer());
+      const loading = pdfjsLib.getDocument({ data });
+      pdfDoc = await loading.promise;
+      const count = Number(pdfDoc?.numPages);
+      if (Number.isFinite(count) && count > 0) {
+        state.pdfPageCounts.set(key, count);
+        return count;
+      }
+      return null;
+    } catch (err) {
+      return null;
+    } finally {
+      if (pdfDoc) {
+        try { await pdfDoc.destroy(); } catch (err) {}
+      }
+      state.pdfPagePending.delete(key);
+    }
+  });
+  state.pdfPagePending.set(key, task);
+  return task;
+}
+
+function syncPdfPageCount() {
+  const token = ++state.pdfPageProbeToken;
+  const item = singlePdfItem();
+  if (!item) return;
+  const key = pdfFileKey(item.file);
+  if (state.pdfPageCounts.has(key)) return;
+  probePdfPageCount(item.file).then((count) => {
+    if (!count || token !== state.pdfPageProbeToken) return;
+    const current = singlePdfItem();
+    if (!current || pdfFileKey(current.file) !== key) return;
+    if (state.route === "png" || state.route === "jpg" || state.route === "extract") {
+      renderPageChips();
+    }
+  });
+}
+
+function pageChipPresets(isExtract, totalPages) {
+  const known = Number.isFinite(totalPages) && totalPages > 0;
+  const presets = [];
+  if (!isExtract) presets.push(["全部", ""]);
+  presets.push([isExtract ? "第 1 页" : "仅第 1 页", "1"]);
+  if (!known) {
+    presets.push(["1-3", "1-3"], ["1,3,5", "1,3,5"]);
+    return presets;
+  }
+  if (totalPages > 1) {
+    const rangeEnd = Math.min(3, totalPages);
+    presets.push([`1-${rangeEnd}`, `1-${rangeEnd}`]);
+  }
+  if (totalPages >= 5) presets.push(["1,3,5", "1,3,5"]);
+  return presets;
+}
+
 function renderPageChips() {
   const route = state.route;
   const box = $("page-chips");
   box.innerHTML = "";
   const isExtract = route === "extract";
-  const presets = isExtract
-    ? [["第 1 页", "1"], ["1-3", "1-3"], ["1,3,5", "1,3,5"]]
-    : [["全部", ""], ["仅第 1 页", "1"], ["1-3", "1-3"], ["1,3,5", "1,3,5"]];
+  const presets = pageChipPresets(isExtract, currentPdfPageCount());
   const current = (state.pagesByRoute[route] || "").trim();
   for (const [label, value] of presets) {
     const btn = document.createElement("button");
@@ -1056,7 +1189,7 @@ function syncOptions() {
     $("pages").value = state.pagesByRoute[route] ?? "";
     $("pages-hint").textContent = isExtract
       ? "支持区间与开放范围：1-3,5、3-、-2"
-      : "留空导出全部页面；多页结果自动打包为 ZIP，批量时所有文件共用这些选项";
+      : "留空导出全部页面；单页直接输出图片，多页自动打包为 ZIP，批量时所有文件共用这些选项";
     renderPageChips();
   }
   const badge = {
@@ -1151,7 +1284,7 @@ function progressPhases(route) {
       ? ["正在分析 PDF 页面…", "正在嵌入高清页面…", "正在生成 Word 文档…"]
       : ["正在分析 PDF 版式…", "正在重排文字与重建表格…", "正在生成 Word 文档…"];
     case "png":
-    case "jpg": return ["正在分析页面参数…", "正在渲染高清图片…", "正在打包 ZIP…"];
+    case "jpg": return ["正在分析页面参数…", "正在渲染高清图片…", "正在生成图片文件…"];
     case "extract": return ["正在解析页面范围…", "正在抽取页面…"];
     case "merge": return ["正在读取多个 PDF…", "正在合并文档…"];
     default: return ["正在转换…"];
@@ -1226,19 +1359,22 @@ async function convertSingle(fileItem, request, job, started) {
   refreshFileRow(fileItem);
   updateOverallProgress();
   try {
-    const blob = await requestConversion([fileItem.file], request.params, progressPhases(route), job, (percent, label, detail) => {
+    const result = await requestConversion([fileItem.file], request.params, progressPhases(route), job, (percent, label, detail) => {
       if (job !== state.jobToken) return;
       fileItem.progress = percent;
       refreshFileRow(fileItem);
       setOverallProgress(percent, label, detail);
     });
     if (job !== state.jobToken) return { entry: null, canceled: false, failed: 0, succeeded: 0 };
+    const blob = result.blob;
+    const name = result.filename || outputName(route, [fileItem.file]);
     fileItem.status = "done";
     fileItem.progress = 100;
     fileItem.error = "";
     fileItem.blob = blob;
+    fileItem.outputName = name;
     const entry = addHistory({
-      name: outputName(route, [fileItem.file]),
+      name,
       mode: route,
       size: blob.size,
       duration: (performance.now() - started) / 1000,
@@ -1276,6 +1412,7 @@ async function convertBatch(targets, request, job, started) {
     item.progress = 0;
     item.error = "";
     item.blob = null;
+    item.outputName = null;
     refreshFileRow(item);
   }
   updateOverallProgress();
@@ -1288,10 +1425,11 @@ async function convertBatch(targets, request, job, started) {
       item.status = "working";
       item.progress = 0;
       item.error = "";
+      item.outputName = null;
       refreshFileRow(item);
       updateOverallProgress();
       try {
-        const blob = await requestConversion([item.file], request.params, progressPhases(route), job, (percent) => {
+        const result = await requestConversion([item.file], request.params, progressPhases(route), job, (percent) => {
           if (job !== state.jobToken) return;
           item.progress = percent;
           refreshFileRow(item);
@@ -1301,7 +1439,8 @@ async function convertBatch(targets, request, job, started) {
         item.status = "done";
         item.progress = 100;
         item.error = "";
-        item.blob = blob;
+        item.blob = result.blob;
+        item.outputName = result.filename || outputName(route, [item.file]);
       } catch (err) {
         if (job !== state.jobToken) return;
         if (err && err.canceled) {
@@ -1339,9 +1478,9 @@ async function convertBatch(targets, request, job, started) {
   if (successes.length) {
     setOverallProgress(100, "正在打包 ZIP…", `正在写入 ${successes.length} 个转换结果`);
     const summary = `批量转换 · 成功 ${successes.length} / 共 ${state.files.length} 个`;
-    const used = new Set();
-    const entries = successes.map((item) => ({
-      name: uniqueZipName(outputName(route, [item.file]), used),
+    const names = assignBatchNames(successes, route);
+    const entries = successes.map((item, index) => ({
+      name: names[index],
       blob: item.blob,
     }));
     const zipBlob = await buildZipBlob(entries);
@@ -1431,7 +1570,7 @@ async function runConversion(retry = false) {
       renderFiles();
       updateOverallProgress();
       try {
-        const blob = await requestConversion(
+        const result = await requestConversion(
           files.map((item) => item.file),
           request.params,
           progressPhases("merge"),
@@ -1446,9 +1585,10 @@ async function runConversion(retry = false) {
           }
         );
         if (job === state.jobToken) {
+          const blob = result.blob;
           const duration = (performance.now() - started) / 1000;
           const entry = addHistory({
-            name: outputName("merge", files),
+            name: result.filename || outputName("merge", files),
             mode: "merge",
             size: blob.size,
             duration,
@@ -1647,7 +1787,9 @@ async function buildZipBlob(entries) {
     cv.setUint16(32, 0, true);
     cv.setUint16(34, 0, true);
     cv.setUint16(36, 0, true);
-    cv.setUint32(38, 0, true);
+    // version made by 为 Unix（0x0314）时，external attributes 高 16 位存放 st_mode；
+    // 设为普通文件 0644，避免 macOS unzip 解压出 000 权限导致文件无法打开。
+    cv.setUint32(38, (0o100644 << 16) >>> 0, true);
     cv.setUint32(42, offset, true);
     central.set(nameBytes, 46);
     centralChunks.push(central);
@@ -2350,6 +2492,9 @@ function openPreview(entry) {
 function resultSubtitle(entry) {
   const kind = kindOf(entry.name);
   const mode = entry.mode || "";
+  if (kind === "png" || kind === "jpg") {
+    return `${entry.note || "高清图片"} · 单页图片已直接导出，可下载查看`;
+  }
   if (kind === "zip") {
     if (mode === "png" || mode === "jpg" || mode === "pdf2img") {
       return `${entry.note || "高清图片"} · ZIP 压缩包，解压后查看图片`;
